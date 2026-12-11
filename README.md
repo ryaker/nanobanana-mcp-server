@@ -4,67 +4,77 @@
 
 # Nano Banana 3 MCP Server
 
-A remote-ready **Model Context Protocol (MCP)** server (Streamable HTTP + stdio) for AI image generation, precision editing, layer decomposition, layered vector SVGs, and dense visual perception powered by **Gemini Nano Banana 3 (`gemini-nano-banana-3`)**.
+A remote-ready **Model Context Protocol (MCP)** server (Streamable HTTP + stdio) for AI image generation and editing, powered by one model: **Gemini Nano Banana 3 (gemini-nano-banana-3)**. It talks to Gemini through the **Interactions API**.
 
-Designed to connect cleanly to **Claude** (Claude.ai Custom Connectors, Claude iOS, Claude Desktop, and Claude Code) — including behind a **Cloudflare Worker OAuth + Cloudflare Access + Cloudflare Tunnel** gateway.
+There is no model to pick. Nano Banana 3 generates, edits, makes true transparent images, splits layers, writes editable SVG, cuts objects out, upscales to 8K, and produces depth and segmentation maps.
 
-## What's New in v0.3.0
+## Tools
 
-- **Latest Remote MCP Spec (Streamable HTTP):** Stateless `/mcp` transport (`stateless_http=True`), proxy-safe `Host`/`Origin` configuration for Cloudflare Workers & Tunnels, `MCP_AUTH_MODE=none|bearer`, plus built-in `/health`, `/ul`, and `/dl/{asset_id}` HTTP routes.
-- **Remote-Friendly Tool I/O:** Every image tool accepts `asset_id`, `image_url`, `image_base64`, `file_id`, `reference_name`, or server file paths — no local filesystem access required from Claude.
-- **Nano Banana 3 (`gemini-nano-banana-3`) Default:** Uses `v1beta` API and the stateful **Interactions API** (`previous_interaction_id`), automatically stripping unsupported sampling parameters (`temperature`, `top_p`, `top_k`, `seed`, `logprobs`).
-- **New Production & Editing Tools:**
-  - `edit_image` — Natural-language edits, **hard binary mask editing** (`BASE_IMAGE` + `MASK`), and **stateful multi-turn editing** (`previous_interaction_id`).
-  - `decompose_layers` — Split a scene or flat image into Layer 0 (inpainted background plate) + 3–6 transparent RGBA foreground layers.
-  - `generate_svg` — Self-contained editable layered SVGs (`image/svg+xml` with live `<text>` and `<g>` groups) + PNG preview (`task="SVG_LAYERING"`).
-  - `segment_object` — Single/multi-object cutouts onto transparent RGBA PNGs (with optional visual markup).
-  - `upscale_image` — Direct upsampling to `2K`, `4K`, or `8K` (`task="UPSCALE"`).
-  - `dense_perception` — Pixel-aligned `metric_depth`, `surface_normals`, or `instance_segmentation` maps.
+| Tool | What it does |
+|------|--------------|
+| generate_image | New images, optionally guided by reference images. Transparent RGBA, 1K-8K, 14 aspect ratios, brand colors, grounding, thinking level |
+| edit_image | Plain-language edits, binary hard-mask edits, and multi-turn edits with previous_interaction_id |
+| decompose_layers | Background plate plus transparent foreground layers |
+| generate_svg | Self-contained layered SVG with live text, plus a PNG preview |
+| segment_object | Cut one or more objects out onto a transparent background |
+| upscale_image | Upscale to 2K, 4K, or 8K, keeping the composition |
+| dense_perception | Metric depth, surface normals, or instance segmentation maps |
+| search_catalog, get_catalog_image | Find and fetch images in the optional image catalog |
+| list_reference_images, show_output_stats, maintenance, start_here | Housekeeping and the in-server guide |
 
-## Supported Models
+Every image tool takes its input from any one of: image_url, image_base64, asset_id, catalog_id, or a server path.
 
-| Model | ID | Highlights |
-|-------|----|------------|
-| **Nano Banana 3** *(default)* | `gemini-nano-banana-3` | Native RGBA transparency, layer decomposition, editable SVGs, hard-mask & multi-turn editing, 1K–8K, 14 aspect ratios, dense perception, SynthID + C2PA |
-| **Nano Banana 2** | `gemini-3.1-flash-image` | Fast generation, 0.5K–4K, 14 aspect ratios, Google Search grounding |
-| **Nano Banana Pro** | `gemini-3-pro-image` | Multi-character consistency (up to 14 references), 4K |
-| **Nano Banana** | `gemini-2.5-flash-image` | Legacy fast drafts |
+## Image catalog (optional)
 
-## Quick Start (Remote MCP for Claude)
+Set ASSET_CATALOG_URL (for example http://localhost:8765/api/catalog) to connect an Asset Intelligence image catalog. Then:
 
-### 1. Install Dependencies
+- every output is saved into the catalog, and results include a catalog_id;
+- search_catalog finds existing images; get_catalog_image pulls one onto the server;
+- every image tool accepts catalog_id (and edit_image accepts mask_catalog_id), so you can edit anything generated earlier or already in the catalog;
+- generate_image checks the catalog for a near-duplicate first (skip_asset_check=true turns that off).
 
-Requires Python 3.11+, `fastmcp>=4.0.0`, and `google-genai>=3.8.0`:
+| Variable | Purpose |
+|----------|---------|
+| ASSET_CATALOG_URL | Catalog API URL. Turns the integration on |
+| CATALOG_BEARER_TOKEN | Sent to the catalog as a Bearer token and added to public download links |
+| CATALOG_DOWNLOAD_URL | Public base for catalog download links, e.g. https://catalog.example.com/dl |
+
+## Quick start
+
+Requires Python 3.11+, fastmcp 4, and google-genai 3.8+.
 
 ```bash
 uv sync
-cp .env.example .env
-# Either enable OneCLI gateway (ONECLI_ENABLED=true, ONECLI_GATEWAY_URL=http://127.0.0.1:10255)
-# OR set GEMINI_API_KEY directly in .env
+cp .env.example .env     # set GEMINI_API_KEY, or use the OneCLI gateway
+FASTMCP_TRANSPORT=http uvicorn asgi:app --host 127.0.0.1 --port 9000
 ```
 
-### 2. Run the Streamable HTTP Server
+Endpoints:
+- POST/GET/DELETE /mcp: Streamable HTTP MCP endpoint
+- GET /health: health and model status
+- POST /ul: multipart image upload (returns asset_id)
+- GET /dl/{asset_id}: full-size download
 
-```bash
-FASTMCP_TRANSPORT=http uvicorn asgi:app --host 0.0.0.0 --port 9000
-```
+### Configuration
 
-Endpoints exposed:
-- `POST/GET/DELETE /mcp` — Streamable HTTP MCP endpoint
-- `GET /health` — Health & model status probe
-- `POST /ul` — Multipart image upload (returns `asset_id` & `file_path`)
-- `GET /dl/{asset_id}` — Full-resolution PNG/JPEG/SVG download
+| Variable | Purpose |
+|----------|---------|
+| GEMINI_API_KEY (or GOOGLE_API_KEY) | Gemini API key |
+| NANOBANANA_MODEL | Escape hatch: use a different model ID than gemini-nano-banana-3 |
+| IMAGE_OUTPUT_DIR | Where images are saved (default ~/nanobanana-images) |
+| PUBLIC_BASE_URL | Public address of this server, used to build /dl links. Without it, links use the bind address |
+| MCP_AUTH_MODE | none (default, for use behind an OAuth edge) or bearer with MCP_BEARER_TOKEN |
+| UPLOAD_TOKEN, DOWNLOAD_TOKEN | Optional tokens for /ul and /dl |
 
-### 3. Connect Behind Cloudflare Worker OAuth + Access + Tunnel
+### Behind a Cloudflare Worker OAuth gateway and tunnel
 
-When fronting your Mac/origin server with a Cloudflare Worker OAuth server (`mcp.yaker.org`) and Cloudflare Access + `cloudflared` tunnel:
-- Leave `MCP_AUTH_MODE=none` (default) so the origin does not enforce a second OAuth challenge after your Worker strips `Authorization` and adds Cloudflare Access service tokens.
-- Keep `FASTMCP_HOST_ORIGIN_PROTECTION=false` (or configure `FASTMCP_ALLOWED_HOSTS` / `FASTMCP_ALLOWED_ORIGINS` explicitly).
-- Set `PUBLIC_BASE_URL` if you want returned `download_urls` to use your public origin URL.
+- Keep MCP_AUTH_MODE=none so the origin does not ask for a second login.
+- Bind the origin to 127.0.0.1 (the tunnel connects to localhost) so only the tunnel can reach it.
+- Set PUBLIC_BASE_URL to the public MCP address so returned links are not 127.0.0.1.
 
-See [docs/CLOUDFLARE_TUNNEL.md](docs/CLOUDFLARE_TUNNEL.md) for full details.
+See [docs/CLOUDFLARE_TUNNEL.md](docs/CLOUDFLARE_TUNNEL.md).
 
-### Local `stdio` Mode (Claude Desktop / Claude Code)
+### Local stdio mode
 
 ```json
 {
@@ -72,26 +82,19 @@ See [docs/CLOUDFLARE_TUNNEL.md](docs/CLOUDFLARE_TUNNEL.md) for full details.
     "nanobanana": {
       "command": "uv",
       "args": ["run", "python", "-m", "nanobanana_mcp_server.server"],
-      "env": {
-        "GEMINI_API_KEY": "your-gemini-api-key-here"
-      }
+      "env": { "GEMINI_API_KEY": "your-gemini-api-key-here" }
     }
   }
 }
 ```
 
-Or via HTTP directly in Claude Code:
-
-```bash
-claude mcp add --transport http nanobanana https://your-mcp-endpoint/mcp
-```
-
-## Development & Tests
+## Development and tests
 
 ```bash
 pytest -v
-ruff check nanobanana_mcp_server asgi.py tests
 ```
+
+The tests use a fake in-process catalog and a mocked Gemini client; they make no network calls.
 
 ## License
 

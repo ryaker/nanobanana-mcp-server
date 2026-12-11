@@ -11,38 +11,19 @@ except ImportError:  # older fastmcp releases
 from fastmcp.utilities.types import Image as MCPImage
 from mcp.types import TextContent
 
-from ..config.constants import (
-    MODEL_NANO_BANANA_1,
-    MODEL_NANO_BANANA_2,
-    MODEL_NANO_BANANA_2_1,
-    MODEL_NANO_BANANA_2_LITE,
-    MODEL_NANO_BANANA_3,
-    MODEL_NANO_BANANA_PRO,
-)
-from ..config.settings import ServerConfig
+from ..config.settings import GeminiConfig, ServerConfig
 from ..services import get_enhanced_image_service, get_image_database_service
 from ..services.image_input_resolver import ResolvedImage, resolve_single_image
 
 logger = logging.getLogger(__name__)
 
 
-def model_display_name(model_id: Optional[str]) -> str:
-    """Return human-readable name for a Gemini image model ID."""
-    mapping = {
-        MODEL_NANO_BANANA_3: "Nano Banana 3",
-        MODEL_NANO_BANANA_2_1: "Nano Banana 2.1",
-        MODEL_NANO_BANANA_2: "Nano Banana 2",
-        MODEL_NANO_BANANA_2_LITE: "Nano Banana 2 Lite",
-        MODEL_NANO_BANANA_PRO: "Nano Banana Pro",
-        MODEL_NANO_BANANA_1: "Nano Banana (2.5 Flash)",
-    }
-    if not model_id:
-        return "Nano Banana 3"
-    return mapping.get(model_id, model_id)
-
-
 def build_download_url(asset_id: str, server_config: Optional[ServerConfig] = None) -> str:
-    """Build download URL for an asset served via built-in /dl/{asset_id}."""
+    """Build the download URL for an asset served by this server's /dl/{asset_id}.
+
+    Set PUBLIC_BASE_URL to the address clients reach the server at (for example
+    https://mcp.example.com/nanobanana). Without it the link uses the bind address.
+    """
     cfg = server_config or ServerConfig.from_env()
     base = cfg.public_base_url
     if not base:
@@ -59,10 +40,11 @@ def resolve_input_source(
     image_url: Optional[str] = None,
     image_base64: Optional[str] = None,
     asset_id: Optional[str] = None,
+    catalog_id: Optional[str] = None,
     file_id: Optional[str] = None,
     reference_name: Optional[str] = None,
 ) -> Optional[ResolvedImage]:
-    """Resolve an input image from any local or remote source."""
+    """Resolve an input image from any local, remote, or catalog source."""
     db_service = None
     try:
         db_service = get_image_database_service()
@@ -73,77 +55,16 @@ def resolve_input_source(
         image_url=image_url,
         image_base64=image_base64,
         asset_id=asset_id,
+        catalog_id=catalog_id,
         file_id=file_id,
         reference_name=reference_name,
         db_service=db_service,
     )
 
 
-def maybe_check_asset_catalog(
-    prompt: str,
-    *,
-    subject: Optional[str] = None,
-    aspect_ratio: Optional[str] = None,
-) -> Optional[Dict[str, Any]]:
-    """Optionally check external Asset Intelligence catalog if ASSET_CATALOG_URL is configured."""
-    catalog_url = (
-        os.getenv("ASSET_CATALOG_URL", "").strip()
-        or os.getenv("ASSET_INTELLIGENCE_API_URL", "").strip()
-    )
-    if not catalog_url:
-        return None
-
-    try:
-        import httpx
-
-        check_url = catalog_url.replace("/api/catalog", "/api/check")
-        payload: Dict[str, Any] = {"description": prompt, "similarity_threshold": 0.7}
-        if subject:
-            payload["subject"] = subject
-        if aspect_ratio:
-            payload["aspect_ratio"] = aspect_ratio
-
-        with httpx.Client(timeout=10.0) as client:
-            resp = client.post(check_url, json=payload)
-            if resp.status_code == 200:
-                return resp.json()
-    except Exception as e:
-        logger.debug(f"Optional Asset Intelligence pre-check skipped/failed: {e}")
-    return None
-
-
-def maybe_catalog_external(
-    metadata: List[Dict[str, Any]],
-    prompt: str,
-    model: str,
-    input_image_paths: Optional[List[str]] = None,
-) -> None:
-    """Optionally push newly generated assets to an external Asset Intelligence server."""
-    catalog_url = (
-        os.getenv("ASSET_CATALOG_URL", "").strip()
-        or os.getenv("ASSET_INTELLIGENCE_API_URL", "").strip()
-    )
-    if not catalog_url:
-        return
-
-    try:
-        import httpx
-
-        with httpx.Client(timeout=15.0) as client:
-            for meta in metadata:
-                filepath = meta.get("full_path")
-                if not filepath:
-                    continue
-                payload = {
-                    "filepath": filepath,
-                    "description": prompt[:2000],
-                    "prompt": prompt,
-                    "generation_model": model,
-                    "reference_images": input_image_paths or [],
-                }
-                client.post(catalog_url, json=payload)
-    except Exception as e:
-        logger.debug(f"Optional external cataloging failed: {e}")
+def reference_paths_of(images: List[ResolvedImage]) -> List[str]:
+    """Local file paths (or catalog refs) of resolved inputs, recorded as the output's references."""
+    return [img.file_path or img.source_label for img in images if img.file_path or img.source_label]
 
 
 def build_asset_tool_result(
@@ -151,12 +72,11 @@ def build_asset_tool_result(
     title: str,
     thumbnails: List[MCPImage],
     metadata: List[Dict[str, Any]],
-    model: Optional[str] = None,
     extra_lines: Optional[List[str]] = None,
     extra_structured: Optional[Dict[str, Any]] = None,
     svg_content: Optional[str] = None,
 ) -> ToolResult:
-    """Format a uniform ToolResult with inline thumbnails, asset_ids, interaction_id, and download URLs."""
+    """Format a uniform ToolResult with inline thumbnails, ids, interaction_id, and download URLs."""
     server_cfg: Optional[ServerConfig] = None
     try:
         server_cfg = ServerConfig.from_env()
@@ -171,11 +91,12 @@ def build_asset_tool_result(
             structured_content={"error": "no_outputs", "message": msg, **(extra_structured or {})},
         )
 
-    lines = [f"✅ {title} ({model_display_name(model)})."]
+    lines = [f"✅ {title} (Nano Banana 3)."]
     if extra_lines:
         lines.extend(extra_lines)
 
     asset_ids: List[str] = []
+    catalog_ids: List[str] = []
     download_urls: List[str] = []
     interaction_id: Optional[str] = None
 
@@ -196,32 +117,45 @@ def build_asset_tool_result(
         if asset_id:
             asset_ids.append(asset_id)
             dl_url = build_download_url(asset_id, server_cfg)
-            download_urls.append(dl_url)
             meta["download_url"] = dl_url
+
+        catalog_id = meta.get("catalog_id")
+        catalog_url = meta.get("catalog_download_url")
+        if catalog_id:
+            catalog_ids.append(catalog_id)
+        # Prefer the catalog link when there is one: it works outside this server's auth.
+        if catalog_url or dl_url:
+            download_urls.append(catalog_url or dl_url)
 
         role_tag = f" [{role}]" if role else ""
         dims = f"{width}×{height} • " if width and height else ""
-        lines.append(f"  {idx}. `{filename}`{role_tag} (`asset_id`: `{asset_id}`)")
+        ids = f"asset_id: {asset_id}"
+        if catalog_id:
+            ids += f", catalog_id: {catalog_id}"
+        lines.append(f"  {idx}. {filename}{role_tag} ({ids})")
         lines.append(f"     📏 {dims}{mime} • 💾 {size_kb} KB")
+        if catalog_url:
+            lines.append(f"     📥 Catalog download: {catalog_url}")
         if dl_url:
-            lines.append(f"     📥 Download: `{dl_url}`")
+            lines.append(f"     📥 Server download: {dl_url}")
 
     if interaction_id:
         lines.append(
-            f"\n🔄 **Multi-Turn Interaction ID:** `{interaction_id}` "
-            "(pass as `previous_interaction_id` to `edit_image` for stateful follow-up edits)"
+            f"\n🔄 **Interaction ID:** {interaction_id} "
+            "(pass as previous_interaction_id to edit_image to keep editing this image)"
         )
 
     if svg_content:
-        lines.append(f"\n🧩 **Editable Layered SVG (`image/svg+xml`):**\n```xml\n{svg_content}\n```")
+        lines.append("\n🧩 **Editable layered SVG (image/svg+xml):**\n" + "```xml\n" + svg_content + "\n```")
 
     content: List[Any] = [TextContent(type="text", text="\n".join(lines))]
     content.extend(thumbnails)
 
     structured_content: Dict[str, Any] = {
-        "model": model or MODEL_NANO_BANANA_3,
+        "model": GeminiConfig().model_name,
         "count": len(clean_meta),
         "asset_ids": asset_ids,
+        "catalog_ids": catalog_ids,
         "download_urls": download_urls,
         "interaction_id": interaction_id,
         "images": clean_meta,

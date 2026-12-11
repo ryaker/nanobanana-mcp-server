@@ -1,5 +1,5 @@
-"""Dedicated Nano Banana 3 tools: masked/multi-turn editing, layer decomposition,
-editable layered SVGs, object segmentation, upscaling, and dense visual perception."""
+"""Nano Banana 3 editing and workflow tools: edit (text, hard mask, multi-turn), layer
+decomposition, layered SVG, object segmentation, upscaling, and dense visual perception."""
 
 import logging
 from typing import Annotated, Literal, Optional
@@ -11,45 +11,33 @@ except ImportError:  # older fastmcp releases
     from fastmcp.tools.tool import ToolResult
 from pydantic import Field
 
-from ..config.constants import MODEL_NANO_BANANA_3
 from ..core.exceptions import ValidationError
-from .generate_image import AspectRatioType, BackgroundType, ModelType, ResolutionType, ThinkingLevelType
-from .tool_helpers import build_asset_tool_result, get_enhanced_service, resolve_input_source
+from .tool_helpers import (
+    build_asset_tool_result,
+    get_enhanced_service,
+    reference_paths_of,
+    resolve_input_source,
+)
+from .tool_types import AspectRatioType, BackgroundType, ResolutionType, ThinkingLevelType
 
 logger = logging.getLogger(__name__)
 
+SOURCE_HELP = "Provide one of: image_url, image_base64, asset_id, catalog_id, or image_path."
 
-def _require_input_image(
-    *,
-    image_path: Optional[str] = None,
-    image_url: Optional[str] = None,
-    image_base64: Optional[str] = None,
-    asset_id: Optional[str] = None,
-    file_id: Optional[str] = None,
-    reference_name: Optional[str] = None,
-    label: str = "input image",
-):
-    resolved = resolve_input_source(
-        image_path=image_path,
-        image_url=image_url,
-        image_base64=image_base64,
-        asset_id=asset_id,
-        file_id=file_id,
-        reference_name=reference_name,
-    )
+
+def _require_input_image(label: str = "input image", **sources):
+    resolved = resolve_input_source(**sources)
     if not resolved:
-        raise ValidationError(
-            f"Missing {label}. Provide one of: image_url, image_base64, asset_id, file_id, reference_name, or image_path."
-        )
+        raise ValidationError(f"Missing {label}. {SOURCE_HELP}")
     return resolved
 
 
 def register_nano_banana_3_tools(server: FastMCP):
-    """Register all Nano Banana 3 editing, vector, decomposition, and vision tools."""
+    """Register the editing and workflow tools."""
 
     @server.tool(
         annotations={
-            "title": "Edit image (natural language, binary mask, or multi-turn)",
+            "title": "Edit an image (natural language, hard mask, or multi-turn)",
             "readOnlyHint": False,
             "openWorldHint": True,
         }
@@ -58,161 +46,137 @@ def register_nano_banana_3_tools(server: FastMCP):
         instruction: Annotated[
             str,
             Field(
-                description="Editing instruction (e.g., 'Change wall color to warm terracotta inside the mask' "
-                "or 'Make the lighting warmer and add a ceramic mug on the desk').",
+                description="What to change, e.g. 'Make the lighting warmer and add a ceramic mug on the desk', "
+                "or 'Replace the mug inside the mask with a terracotta one'.",
                 min_length=1,
                 max_length=8192,
             ),
         ],
-        # Primary image sources (optional if continuing via previous_interaction_id)
         image_url: Annotated[
-            Optional[str], Field(description="Remote HTTPS URL of the base image to edit.")
+            Optional[str], Field(description="Remote HTTPS URL of the image to edit.")
         ] = None,
         image_base64: Annotated[
-            Optional[str], Field(description="Base64 or data URI of the base image to edit.")
+            Optional[str], Field(description="Base64 or data URI of the image to edit.")
         ] = None,
         asset_id: Annotated[
-            Optional[str], Field(description="Previously returned asset_id (e.g. 'img_abc123def456').")
+            Optional[str],
+            Field(description="asset_id from an earlier call (an image catalog id also works)."),
         ] = None,
-        file_id: Annotated[
-            Optional[str], Field(description="Gemini Files API ID (e.g. 'files/abc123').")
+        catalog_id: Annotated[
+            Optional[str],
+            Field(description="Id of an image in the image catalog; it is fetched from the catalog and edited."),
         ] = None,
         image_path: Annotated[
-            Optional[str], Field(description="Server file path or filename of the base image.")
+            Optional[str], Field(description="Server file path or filename of the image to edit.")
         ] = None,
-        # Optional binary hard-mask sources (Nano Banana 3 BASE_IMAGE + MASK)
-        mask_image_url: Annotated[
-            Optional[str],
-            Field(description="Remote HTTPS URL of a binary PNG mask (white = edit region, black = preserve)."),
-        ] = None,
-        mask_image_base64: Annotated[
-            Optional[str],
-            Field(description="Base64 or data URI of a binary PNG mask."),
-        ] = None,
-        mask_asset_id: Annotated[
-            Optional[str],
-            Field(description="Asset ID of a binary PNG mask."),
-        ] = None,
-        mask_image_path: Annotated[
-            Optional[str],
-            Field(description="Server file path of a binary PNG mask."),
-        ] = None,
-        # Stateful multi-turn editing
         previous_interaction_id: Annotated[
             Optional[str],
             Field(
-                description="Interaction ID from a prior Nano Banana 3 generation/edit for stateful multi-turn editing "
-                "without re-sending image bytes."
+                description="interaction_id from an earlier generation or edit. Continues editing that image "
+                "without sending it again."
             ),
+        ] = None,
+        mask_image_url: Annotated[
+            Optional[str],
+            Field(description="URL of a binary PNG mask (white = area to edit, black = keep exactly)."),
+        ] = None,
+        mask_image_base64: Annotated[
+            Optional[str], Field(description="Base64 or data URI of a binary PNG mask.")
+        ] = None,
+        mask_asset_id: Annotated[
+            Optional[str], Field(description="asset_id of a binary PNG mask.")
+        ] = None,
+        mask_catalog_id: Annotated[
+            Optional[str], Field(description="Image catalog id of a binary PNG mask.")
+        ] = None,
+        mask_image_path: Annotated[
+            Optional[str], Field(description="Server file path of a binary PNG mask.")
         ] = None,
         aspect_ratio: Annotated[
             Optional[AspectRatioType],
-            Field(description="Optional aspect ratio (ignored during binary mask edits; pins to base image)."),
+            Field(description="Optional aspect ratio (ignored for mask edits, which keep the base size)."),
         ] = None,
         resolution: Annotated[
-            Optional[ResolutionType],
-            Field(description="Optional output resolution ('1K', '2K', '4K', '8K')."),
+            Optional[ResolutionType], Field(description="Optional output resolution: 1K, 2K, 4K, 8K.")
         ] = None,
         background: Annotated[
             Optional[BackgroundType],
-            Field(description="Background mode: 'auto', 'opaque', or 'transparent' (RGBA PNG)."),
+            Field(description="'auto', 'opaque', or 'transparent' (RGBA PNG)."),
         ] = None,
         thinking_level: Annotated[
             Optional[ThinkingLevelType],
-            Field(description="NB3 reasoning level: 'minimal', 'medium', or 'high'."),
+            Field(description="Reasoning level: 'minimal', 'medium' (default), or 'high'."),
         ] = None,
         use_grounding: Annotated[
-            bool, Field(description="Enable Google Search grounding during edit.")
+            bool, Field(description="Ground the edit in Google Web + Image Search.")
         ] = False,
-        model: Annotated[
-            Optional[ModelType],
-            Field(description="Model override (defaults to 'gemini-nano-banana-3')."),
-        ] = None,
         output_name: Annotated[
             Optional[str], Field(description="Optional output filename base.")
         ] = None,
         ctx: Context = None,
     ) -> ToolResult:
-        """Edit an existing image using natural language, a binary hard mask, or multi-turn interaction state."""
-        selected_model = model or MODEL_NANO_BANANA_3
-        enhanced_service = get_enhanced_service()
-
-        base_resolved = resolve_input_source(
+        """Edit an image with Nano Banana 3, from any source including the image catalog."""
+        base = resolve_input_source(
             image_path=image_path,
             image_url=image_url,
             image_base64=image_base64,
             asset_id=asset_id,
-            file_id=file_id,
+            catalog_id=catalog_id,
         )
-        if not base_resolved and not previous_interaction_id:
-            if file_id:
-                thumbnails, metadata = enhanced_service.edit_image_by_file_id(
-                    file_id=file_id,
-                    edit_prompt=instruction,
-                    aspect_ratio=aspect_ratio,
-                    resolution=resolution,
-                    background=background,
-                    use_grounding=use_grounding,
-                    model=selected_model,
-                    thinking_level=thinking_level,
-                    output_name=output_name,
-                )
-                return build_asset_tool_result(
-                    title=f"Edited {len(metadata)} image(s)",
-                    thumbnails=thumbnails,
-                    metadata=metadata,
-                    model=selected_model,
-                )
+        if not base and not previous_interaction_id:
             raise ValidationError(
-                "Provide a base image (image_url, image_base64, asset_id, file_id, or image_path) "
-                "or a previous_interaction_id."
+                f"Provide the image to edit or a previous_interaction_id. {SOURCE_HELP}"
             )
 
-        mask_resolved = resolve_input_source(
+        mask = resolve_input_source(
             image_path=mask_image_path,
             image_url=mask_image_url,
             image_base64=mask_image_base64,
             asset_id=mask_asset_id,
+            catalog_id=mask_catalog_id,
         )
+        if mask and not base:
+            raise ValidationError("A mask edit needs the base image as well as the mask.")
 
-        thumbnails, metadata = enhanced_service.edit_image(
+        thumbnails, metadata = get_enhanced_service().edit_image(
             instruction=instruction,
-            base_image_bytes=base_resolved.data if base_resolved else None,
-            base_mime_type=base_resolved.mime_type if base_resolved else "image/png",
-            mask_image_bytes=mask_resolved.data if mask_resolved else None,
-            mask_mime_type=mask_resolved.mime_type if mask_resolved else "image/png",
+            base_image_bytes=base.data if base else None,
+            base_mime_type=base.mime_type if base else "image/png",
+            mask_image_bytes=mask.data if mask else None,
+            mask_mime_type=mask.mime_type if mask else "image/png",
             previous_interaction_id=previous_interaction_id,
-            parent_file_id=(base_resolved.file_id if base_resolved else None) or file_id,
             aspect_ratio=aspect_ratio,
             resolution=resolution,
             background=background,
             thinking_level=thinking_level,
             use_grounding=use_grounding,
-            model=selected_model,
             output_name=output_name,
+            reference_paths=reference_paths_of([base] if base else []),
+            source_label=base.source_label if base else None,
         )
 
         extra_lines = []
-        if mask_resolved:
-            extra_lines.append("🎭 **Mode:** Hard binary mask edit (unmasked pixels preserved)")
+        if base:
+            extra_lines.append(f"🖼️ **Edited from:** {base.source_label}")
+        if mask:
+            extra_lines.append("🎭 **Mode:** hard binary mask (unmasked pixels preserved)")
         elif previous_interaction_id:
-            extra_lines.append(f"🔗 **Continued from:** `{previous_interaction_id}`")
-
+            extra_lines.append(f"🔗 **Continued from:** {previous_interaction_id}")
         return build_asset_tool_result(
             title=f"Edited {len(metadata)} image(s)",
             thumbnails=thumbnails,
             metadata=metadata,
-            model=selected_model,
             extra_lines=extra_lines,
             extra_structured={
-                "masked_edit": bool(mask_resolved),
+                "masked_edit": bool(mask),
                 "previous_interaction_id": previous_interaction_id,
+                "source": base.source_label if base else None,
             },
         )
 
     @server.tool(
         annotations={
-            "title": "Decompose scene or image into transparent layers",
+            "title": "Split an image into a background plus transparent layers",
             "readOnlyHint": False,
             "openWorldHint": True,
         }
@@ -221,46 +185,42 @@ def register_nano_banana_3_tools(server: FastMCP):
         prompt: Annotated[
             Optional[str],
             Field(
-                description="Scene description (for text-to-layers) or guidance for decomposing an existing image."
+                description="Name the elements to separate (best results), or describe a scene to generate as layers."
             ),
         ] = None,
         layer_count: Annotated[
-            int,
-            Field(description="Target number of raster layers (3 to 6).", ge=3, le=6),
+            int, Field(description="Target number of layers (3 to 6).", ge=3, le=6)
         ] = 4,
-        image_url: Annotated[Optional[str], Field(description="Remote URL of image to decompose.")] = None,
-        image_base64: Annotated[Optional[str], Field(description="Base64/data URI of image to decompose.")] = None,
-        asset_id: Annotated[Optional[str], Field(description="Asset ID of image to decompose.")] = None,
-        file_id: Annotated[Optional[str], Field(description="Files API ID of image to decompose.")] = None,
-        image_path: Annotated[Optional[str], Field(description="Local path of image to decompose.")] = None,
+        image_url: Annotated[Optional[str], Field(description="URL of the image to decompose.")] = None,
+        image_base64: Annotated[Optional[str], Field(description="Base64 or data URI of the image.")] = None,
+        asset_id: Annotated[Optional[str], Field(description="asset_id of the image.")] = None,
+        catalog_id: Annotated[Optional[str], Field(description="Image catalog id of the image.")] = None,
+        image_path: Annotated[Optional[str], Field(description="Server path of the image.")] = None,
         aspect_ratio: Annotated[
             Optional[AspectRatioType],
-            Field(description="Aspect ratio for text-to-layers generation."),
+            Field(description="Aspect ratio when generating layers from a prompt only."),
         ] = None,
         resolution: Annotated[
-            Literal["1K", "2K", "4K"],
-            Field(description="Output resolution for decomposed layers (default '2K')."),
+            Literal["1K", "2K", "4K"], Field(description="Output resolution (default 2K).")
         ] = "2K",
         thinking_level: Annotated[
-            ThinkingLevelType,
-            Field(description="Reasoning level (default 'high' for clean layer separation)."),
+            ThinkingLevelType, Field(description="Reasoning level (default 'high' for clean separation).")
         ] = "high",
         output_name: Annotated[Optional[str], Field(description="Optional base filename.")] = None,
         ctx: Context = None,
     ) -> ToolResult:
-        """Split a scene or flat image into Layer 0 (inpainted background plate) + transparent RGBA foreground layers."""
+        """Split an image into Layer 0 (inpainted background) plus transparent RGBA foreground layers."""
         resolved = resolve_input_source(
             image_path=image_path,
             image_url=image_url,
             image_base64=image_base64,
             asset_id=asset_id,
-            file_id=file_id,
+            catalog_id=catalog_id,
         )
         if not resolved and not prompt:
-            raise ValidationError("Provide either a prompt or an input image to decompose.")
+            raise ValidationError("Provide a prompt or an image to decompose.")
 
-        enhanced_service = get_enhanced_service()
-        thumbnails, metadata, interaction_id = enhanced_service.decompose_layers(
+        thumbnails, metadata, interaction_id = get_enhanced_service().decompose_layers(
             prompt=prompt,
             image_bytes=resolved.data if resolved else None,
             mime_type=resolved.mime_type if resolved else "image/png",
@@ -271,17 +231,16 @@ def register_nano_banana_3_tools(server: FastMCP):
             output_name=output_name,
         )
         return build_asset_tool_result(
-            title=f"Decomposed into {len(metadata)} raster layers",
+            title=f"Decomposed into {len(metadata)} layers",
             thumbnails=thumbnails,
             metadata=metadata,
-            model=MODEL_NANO_BANANA_3,
-            extra_lines=["🧩 Layer 0 = inpainted background plate; Layers 1+ = transparent RGBA elements"],
-            extra_structured={"layer_count": len(metadata), "interaction_id": interaction_id},
+            extra_lines=["🧩 Layer 0 = background plate; layers 1+ = transparent RGBA elements"],
+            extra_structured={"layer_count": len(metadata)},
         )
 
     @server.tool(
         annotations={
-            "title": "Generate editable layered SVG with live text",
+            "title": "Generate an editable layered SVG with live text",
             "readOnlyHint": False,
             "openWorldHint": True,
         }
@@ -290,60 +249,54 @@ def register_nano_banana_3_tools(server: FastMCP):
         prompt: Annotated[
             str,
             Field(
-                description="Description of the graphic, poster, diagram, UI, or illustration to render as layered SVG.",
+                description="The poster, diagram, UI, or illustration to render as layered SVG.",
                 min_length=1,
                 max_length=8192,
             ),
         ],
-        image_url: Annotated[Optional[str], Field(description="Optional source image URL to vectorize/layer.")] = None,
+        image_url: Annotated[Optional[str], Field(description="Optional source image URL.")] = None,
         image_base64: Annotated[Optional[str], Field(description="Optional source image base64.")] = None,
         asset_id: Annotated[Optional[str], Field(description="Optional source asset_id.")] = None,
+        catalog_id: Annotated[Optional[str], Field(description="Optional source image catalog id.")] = None,
         image_path: Annotated[Optional[str], Field(description="Optional source image path.")] = None,
         aspect_ratio: Annotated[Optional[AspectRatioType], Field(description="Optional aspect ratio.")] = None,
         resolution: Annotated[
-            Literal["1K", "2K", "4K"],
-            Field(description="Preview resolution (default '2K')."),
+            Literal["1K", "2K", "4K"], Field(description="Preview resolution (default 2K).")
         ] = "2K",
-        background: Annotated[
-            BackgroundType,
-            Field(description="Background mode: 'auto', 'opaque', or 'transparent'."),
-        ] = "auto",
         thinking_level: Annotated[
             ThinkingLevelType, Field(description="Reasoning level (default 'medium').")
         ] = "medium",
         output_name: Annotated[Optional[str], Field(description="Optional base filename.")] = None,
         ctx: Context = None,
     ) -> ToolResult:
-        """Generate self-contained editable SVG (image/svg+xml) with live <text> and <g> layers + PNG preview."""
+        """Generate a self-contained SVG with editable <text> and <g> layers, plus a PNG preview."""
         resolved = resolve_input_source(
             image_path=image_path,
             image_url=image_url,
             image_base64=image_base64,
             asset_id=asset_id,
+            catalog_id=catalog_id,
         )
-        enhanced_service = get_enhanced_service()
-        thumbnails, metadata, svg_content = enhanced_service.generate_svg(
+        thumbnails, metadata, svg_content = get_enhanced_service().generate_svg(
             prompt=prompt,
             image_bytes=resolved.data if resolved else None,
             mime_type=resolved.mime_type if resolved else "image/png",
             aspect_ratio=aspect_ratio,
             resolution=resolution,
-            background=background,
             thinking_level=thinking_level,
             output_name=output_name,
         )
         return build_asset_tool_result(
-            title=f"Generated layered SVG ({len(metadata)} artifact(s))",
+            title=f"Generated layered SVG ({len(metadata)} file(s))",
             thumbnails=thumbnails,
             metadata=metadata,
-            model=MODEL_NANO_BANANA_3,
             svg_content=svg_content,
-            extra_structured={"task": "SVG_LAYERING"},
+            extra_structured={"task": "svg_layering"},
         )
 
     @server.tool(
         annotations={
-            "title": "Segment object onto transparent background",
+            "title": "Cut an object out onto a transparent background",
             "readOnlyHint": False,
             "openWorldHint": True,
         }
@@ -352,104 +305,104 @@ def register_nano_banana_3_tools(server: FastMCP):
         target: Annotated[
             str,
             Field(
-                description="What object(s) to isolate onto a transparent background (e.g., 'the ceramic coffee mug').",
+                description="Object(s) to isolate onto a transparent background, e.g. 'the ceramic coffee mug'.",
                 min_length=1,
             ),
         ],
-        image_url: Annotated[Optional[str], Field(description="Remote URL of source image.")] = None,
-        image_base64: Annotated[Optional[str], Field(description="Base64/data URI of source image.")] = None,
-        asset_id: Annotated[Optional[str], Field(description="Asset ID of source image.")] = None,
-        file_id: Annotated[Optional[str], Field(description="Files API ID of source image.")] = None,
-        image_path: Annotated[Optional[str], Field(description="Server path of source image.")] = None,
-        markup_image_url: Annotated[Optional[str], Field(description="Optional visual markup image URL (e.g., red box).")] = None,
-        markup_image_base64: Annotated[Optional[str], Field(description="Optional visual markup image base64.")] = None,
-        markup_image_path: Annotated[Optional[str], Field(description="Optional visual markup image path.")] = None,
-        resolution: Annotated[Literal["1K", "2K", "4K"], Field(description="Output resolution.")] = "2K",
+        image_url: Annotated[Optional[str], Field(description="URL of the source image.")] = None,
+        image_base64: Annotated[Optional[str], Field(description="Base64 or data URI of the source image.")] = None,
+        asset_id: Annotated[Optional[str], Field(description="asset_id of the source image.")] = None,
+        catalog_id: Annotated[Optional[str], Field(description="Image catalog id of the source image.")] = None,
+        image_path: Annotated[Optional[str], Field(description="Server path of the source image.")] = None,
+        markup_image_url: Annotated[
+            Optional[str], Field(description="Optional URL of a markup image (for example a red box).")
+        ] = None,
+        markup_image_base64: Annotated[
+            Optional[str], Field(description="Optional markup image as base64.")
+        ] = None,
+        markup_image_path: Annotated[
+            Optional[str], Field(description="Optional server path of a markup image.")
+        ] = None,
+        resolution: Annotated[
+            Literal["1K", "2K", "4K"], Field(description="Output resolution (default 2K).")
+        ] = "2K",
         output_name: Annotated[Optional[str], Field(description="Optional output filename.")] = None,
         ctx: Context = None,
     ) -> ToolResult:
-        """Isolate single or multiple objects from an image onto a true transparent RGBA PNG background."""
-        base_img = _require_input_image(
+        """Isolate one or more objects onto a true transparent RGBA PNG."""
+        base = _require_input_image(
+            "source image",
             image_path=image_path,
             image_url=image_url,
             image_base64=image_base64,
             asset_id=asset_id,
-            file_id=file_id,
+            catalog_id=catalog_id,
         )
-        markup_img = resolve_input_source(
+        markup = resolve_input_source(
             image_path=markup_image_path,
             image_url=markup_image_url,
             image_base64=markup_image_base64,
         )
-        enhanced_service = get_enhanced_service()
-        thumbnails, metadata = enhanced_service.segment_object(
-            image_bytes=base_img.data,
-            mime_type=base_img.mime_type,
+        thumbnails, metadata = get_enhanced_service().segment_object(
+            image_bytes=base.data,
+            mime_type=base.mime_type,
             target=target,
-            markup_bytes=markup_img.data if markup_img else None,
-            markup_mime_type=markup_img.mime_type if markup_img else "image/png",
+            markup_bytes=markup.data if markup else None,
+            markup_mime_type=markup.mime_type if markup else "image/png",
             resolution=resolution,
             output_name=output_name,
         )
         return build_asset_tool_result(
-            title=f"Segmented '{target}' onto transparent RGBA PNG",
+            title=f"Cut out '{target}' on a transparent background",
             thumbnails=thumbnails,
             metadata=metadata,
-            model=MODEL_NANO_BANANA_3,
             extra_structured={"target": target, "background": "transparent"},
         )
 
     @server.tool(
         annotations={
-            "title": "Upscale image to 2K, 4K, or 8K",
+            "title": "Upscale an image to 2K, 4K, or 8K",
             "readOnlyHint": False,
             "openWorldHint": True,
         }
     )
     def upscale_image(
         target_resolution: Annotated[
-            Literal["2K", "4K", "8K"],
-            Field(description="Target upscaled resolution: '2K', '4K', or '8K'."),
+            Literal["2K", "4K", "8K"], Field(description="Target resolution: 2K, 4K, or 8K.")
         ] = "4K",
-        image_url: Annotated[Optional[str], Field(description="Remote URL of image to upscale.")] = None,
-        image_base64: Annotated[Optional[str], Field(description="Base64/data URI of image to upscale.")] = None,
-        asset_id: Annotated[Optional[str], Field(description="Asset ID of image to upscale.")] = None,
-        file_id: Annotated[Optional[str], Field(description="Files API ID of image to upscale.")] = None,
-        image_path: Annotated[Optional[str], Field(description="Server path of image to upscale.")] = None,
-        instruction: Annotated[
-            Optional[str],
-            Field(description="Optional detail preservation / sharpening guidance."),
-        ] = None,
+        image_url: Annotated[Optional[str], Field(description="URL of the image to upscale.")] = None,
+        image_base64: Annotated[Optional[str], Field(description="Base64 or data URI of the image.")] = None,
+        asset_id: Annotated[Optional[str], Field(description="asset_id of the image.")] = None,
+        catalog_id: Annotated[Optional[str], Field(description="Image catalog id of the image.")] = None,
+        image_path: Annotated[Optional[str], Field(description="Server path of the image.")] = None,
         output_name: Annotated[Optional[str], Field(description="Optional output filename.")] = None,
         ctx: Context = None,
     ) -> ToolResult:
-        """Directly upscale an image to 2K, 4K, or 8K while preserving composition and aspect ratio."""
-        base_img = _require_input_image(
+        """Upscale an image, keeping its composition and aspect ratio. 8K needs an input of about 2K or larger."""
+        base = _require_input_image(
+            "image to upscale",
             image_path=image_path,
             image_url=image_url,
             image_base64=image_base64,
             asset_id=asset_id,
-            file_id=file_id,
+            catalog_id=catalog_id,
         )
-        enhanced_service = get_enhanced_service()
-        thumbnails, metadata = enhanced_service.upscale_image(
-            image_bytes=base_img.data,
-            mime_type=base_img.mime_type,
+        thumbnails, metadata = get_enhanced_service().upscale_image(
+            image_bytes=base.data,
+            mime_type=base.mime_type,
             target_resolution=target_resolution,
-            instruction=instruction,
             output_name=output_name,
         )
         return build_asset_tool_result(
-            title=f"Upscaled image to {target_resolution}",
+            title=f"Upscaled to {target_resolution}",
             thumbnails=thumbnails,
             metadata=metadata,
-            model=MODEL_NANO_BANANA_3,
-            extra_structured={"task": "UPSCALE", "target_resolution": target_resolution},
+            extra_structured={"task": "upscale", "target_resolution": target_resolution},
         )
 
     @server.tool(
         annotations={
-            "title": "Generate pixel-aligned dense perception map",
+            "title": "Depth, surface-normal, or segmentation map of an image",
             "readOnlyHint": False,
             "openWorldHint": True,
         }
@@ -458,44 +411,45 @@ def register_nano_banana_3_tools(server: FastMCP):
         perception_type: Annotated[
             Literal["metric_depth", "surface_normals", "instance_segmentation"],
             Field(
-                description="Type of dense pixel-aligned map: 'metric_depth' (monocular depth), "
-                "'surface_normals' (camera-space 3D normals), or 'instance_segmentation'."
+                description="'metric_depth' (depth in meters as a color gradient), 'surface_normals' "
+                "(camera-space 3D normals), or 'instance_segmentation' (one flat color per object)."
             ),
         ] = "metric_depth",
         focus_prompt: Annotated[
             Optional[str],
-            Field(description="Optional steering prompt (e.g. 'focus on foreground furniture')."),
+            Field(description="Optional steering text, e.g. 'only the foreground furniture'."),
         ] = None,
-        image_url: Annotated[Optional[str], Field(description="Remote URL of source scene.")] = None,
-        image_base64: Annotated[Optional[str], Field(description="Base64/data URI of source scene.")] = None,
-        asset_id: Annotated[Optional[str], Field(description="Asset ID of source scene.")] = None,
-        file_id: Annotated[Optional[str], Field(description="Files API ID of source scene.")] = None,
-        image_path: Annotated[Optional[str], Field(description="Server path of source scene.")] = None,
-        resolution: Annotated[Literal["1K", "2K", "4K"], Field(description="Output resolution.")] = "2K",
+        image_url: Annotated[Optional[str], Field(description="URL of the source image.")] = None,
+        image_base64: Annotated[Optional[str], Field(description="Base64 or data URI of the image.")] = None,
+        asset_id: Annotated[Optional[str], Field(description="asset_id of the image.")] = None,
+        catalog_id: Annotated[Optional[str], Field(description="Image catalog id of the image.")] = None,
+        image_path: Annotated[Optional[str], Field(description="Server path of the image.")] = None,
+        resolution: Annotated[
+            Literal["1K", "2K", "4K"], Field(description="Output resolution (default 2K).")
+        ] = "2K",
         output_name: Annotated[Optional[str], Field(description="Optional output filename.")] = None,
         ctx: Context = None,
     ) -> ToolResult:
-        """Generate pixel-aligned RGB maps for monocular metric depth, 3D surface normals, or dense instance segmentation."""
-        base_img = _require_input_image(
+        """Generate a pixel-aligned depth, surface-normal, or instance-segmentation map."""
+        base = _require_input_image(
+            "source image",
             image_path=image_path,
             image_url=image_url,
             image_base64=image_base64,
             asset_id=asset_id,
-            file_id=file_id,
+            catalog_id=catalog_id,
         )
-        enhanced_service = get_enhanced_service()
-        thumbnails, metadata = enhanced_service.dense_perception(
-            image_bytes=base_img.data,
-            mime_type=base_img.mime_type,
+        thumbnails, metadata = get_enhanced_service().dense_perception(
+            image_bytes=base.data,
+            mime_type=base.mime_type,
             perception_type=perception_type,
             focus_prompt=focus_prompt,
             resolution=resolution,
             output_name=output_name,
         )
         return build_asset_tool_result(
-            title=f"Generated dense perception map ({perception_type})",
+            title=f"Generated {perception_type.replace('_', ' ')} map",
             thumbnails=thumbnails,
             metadata=metadata,
-            model=MODEL_NANO_BANANA_3,
             extra_structured={"perception_type": perception_type},
         )

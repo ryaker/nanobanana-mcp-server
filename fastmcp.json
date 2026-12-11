@@ -43,10 +43,10 @@
         "required": true,
         "description": "Google Gemini API key for Nano Banana 3 image generation and editing"
       },
-      "GEMINI_IMAGE_MODEL": {
+      "NANOBANANA_MODEL": {
         "required": false,
         "default": "gemini-nano-banana-3",
-        "description": "Default Gemini image model"
+        "description": "Escape hatch: override the Gemini image model ID (Nano Banana 3 by default)"
       },
       "FASTMCP_TRANSPORT": {
         "required": false,

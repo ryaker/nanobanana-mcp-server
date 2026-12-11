@@ -26,8 +26,10 @@ def register_maintenance_tool(server: FastMCP):
     @server.tool(
         annotations={
             "title": "Maintenance and cleanup operations",
-            "readOnlyHint": True,
-            "openWorldHint": True,
+            "readOnlyHint": False,
+            "destructiveHint": True,
+            "idempotentHint": True,
+            "openWorldHint": False,
         }
     )
     def maintenance(

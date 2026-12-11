@@ -1,3 +1,5 @@
+> **Out of date.** This is a historical document. The server now uses a single model, Nano Banana 3, through the Interactions API. See README.md.
+
 Awesome—let’s switch this to a Python FastMCP server and keep everything “nano banana” (Gemini 2.5 Flash Image) friendly. Below you’ll get:
 
 1. a production-ready FastMCP **server skeleton** (Python) you can run today

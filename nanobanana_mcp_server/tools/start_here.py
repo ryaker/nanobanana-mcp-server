@@ -1,7 +1,70 @@
-"""Start here tool - returns workflow documentation for Claude and remote MCP clients."""
+"""Start here tool - returns the guide for Nano Banana 3 workflows."""
 
 import logging
+
 from fastmcp import FastMCP
+
+GUIDE = """# Nano Banana 3 MCP Server
+
+One model, **Nano Banana 3** (gemini-nano-banana-3), does all generation and editing. There is no model to pick.
+It makes transparent RGBA images, edits with plain language or hard masks, keeps context across edits, and goes up to 8K.
+
+## Tools
+
+| Tool | What it does |
+|------|--------------|
+| generate_image | New images, optionally guided by reference images. Options: transparent background, 1K/2K/4K/8K, 14 aspect ratios, brand colors, grounding, thinking level |
+| edit_image | Change an existing image: plain language, a binary hard mask, or a previous_interaction_id for follow-up edits |
+| decompose_layers | Split an image into a clean background plus transparent layers |
+| generate_svg | Editable layered SVG with live text, plus a PNG preview |
+| segment_object | Cut an object out onto a transparent background |
+| upscale_image | Upscale to 2K, 4K, or 8K, keeping the composition |
+| dense_perception | Depth, surface-normal, or instance-segmentation maps |
+| search_catalog | Find images already in the image catalog |
+| get_catalog_image | Pull a catalog image onto the server and preview it |
+| list_reference_images | Named references for character and brand consistency |
+| show_output_stats, maintenance | Housekeeping |
+
+## Where an input image can come from
+
+Every tool that takes an image accepts any one of: image_url, image_base64, asset_id (from an earlier result),
+catalog_id (from search_catalog or an earlier result), or image_path (a path on the server).
+
+## Using the image catalog
+
+When the server has a catalog, every output is saved into it and the result includes a catalog_id and a download link.
+To work with something made earlier, or anything else already in the catalog:
+
+1. search_catalog(query="woman at laptop in a home office")  (leave query empty to list the newest)
+2. edit_image(catalog_id="<id from the search>", instruction="Make the lighting warmer")
+
+You can also pass catalog_id to generate_image as a reference, or to upscale_image, segment_object, and the others.
+
+## Edit an image again without re-uploading
+
+Every result has an interaction_id.
+1. generate_image(prompt="Sunlit Scandinavian living room, 16:9")  -> interaction_id: "abc..."
+2. edit_image(instruction="Add a cobalt-blue vase on the table", previous_interaction_id="abc...")
+
+## Hard-mask edits
+
+Give a base image and a binary PNG mask (white = edit here, black = keep exactly):
+edit_image(asset_id="img_123", mask_image_url="https://example.com/mask.png",
+           instruction="Replace the mug inside the mask with a matte terracotta one")
+
+## Recipes
+
+- Icon or sticker: generate_image(prompt=..., background="transparent", aspect_ratio="1:1")
+- Restore an old photo: edit_image(instruction="Restore and sharpen this photo, fix scratches, keep faces unchanged")
+- Seamless pattern or diagram: generate_image with a prompt that says so; use resolution="2K" or higher for text
+- Real places or current facts: add use_grounding=true
+
+## Notes
+
+- Transparent output is always PNG. Upscaling takes the image only (no prompt) and keeps its aspect ratio.
+- 8K upscaling needs an input of about 2K or larger. Layer splits and SVGs can take a few minutes.
+- Full-size files come back as links in download_urls; the catalog link works without this server's login.
+"""
 
 
 def register_start_here_tool(server: FastMCP):
@@ -9,67 +72,12 @@ def register_start_here_tool(server: FastMCP):
 
     @server.tool(
         annotations={
-            "title": "Get started with Nano Banana 3 remote MCP workflows",
+            "title": "Get started with Nano Banana 3",
             "readOnlyHint": True,
             "openWorldHint": False,
         }
     )
     def start_here() -> str:
-        """Call this FIRST to understand available Nano Banana 3 tools and remote MCP workflows."""
-        logging.getLogger(__name__).info("start_here called - returning NB3 workflow guide")
-
-        return """# Nano Banana 3 MCP Server — Remote Workflow Guide
-
-Default model: **`gemini-nano-banana-3`** (Nano Banana 3), with native alpha transparency, hard-mask editing, stateful multi-turn interactions, layer decomposition, editable layered SVGs, object segmentation, 8K upscaling, and dense perception.
-
-## Available Tools
-
-| Tool | Purpose |
-|------|---------|
-| `generate_image` | Generate or edit images (supports `background="transparent"`, `resolution` 0.5K–8K, 14 aspect ratios, `brand_colors`, `thinking_level`, `use_grounding`) |
-| `edit_image` | Dedicated editor: natural-language edits, **binary hard masks** (`mask_image_url`/`mask_image_base64`/`mask_asset_id`), and **stateful multi-turn edits** (`previous_interaction_id`) |
-| `decompose_layers` | Split a scene or image into Layer 0 (inpainted background plate) + 3–6 transparent RGBA foreground layers |
-| `generate_svg` | Generate editable layered SVG (`image/svg+xml` with live `<text>` and `<g>` groups) + PNG preview |
-| `segment_object` | Isolate single or multiple objects onto a true transparent RGBA PNG background |
-| `upscale_image` | Directly upscale an image to `2K`, `4K`, or `8K` while preserving composition |
-| `dense_perception` | Generate pixel-aligned `metric_depth`, `surface_normals`, or `instance_segmentation` maps |
-| `generate_icon` | UI/app icons (native RGBA transparency enabled by default) |
-| `generate_pattern` | Seamless tileable patterns |
-| `generate_diagram` | Technical diagrams & wireframes |
-| `restore_image` | Repair and enhance old/damaged photos |
-| `generate_story` | Multi-panel visual narratives with character consistency |
-| `list_reference_images` | List named server references (`references.yaml`) |
-| `show_output_stats` / `maintenance` | Inspect output directory & clean up expired Files API/local files |
-
-## Remote Input Methods (No Local Disk Access Needed)
-
-Every image input tool accepts **any** of:
-1. `asset_id` — ID returned by a prior tool call (e.g. `"img_a1b2c3d4e5f6"`). Easiest for chaining!
-2. `image_url` — Public HTTPS URL of an image.
-3. `image_base64` — Base64 or `data:image/...;base64,...` string.
-4. `file_id` — Gemini Files API ID (`files/...`).
-5. `reference_name` — Named server reference from `list_reference_images`.
-6. `image_path` — Server-side path or upload from `POST /ul`.
-
-## Multi-Turn Iterative Editing (Zero Re-Upload)
-
-Every Nano Banana 3 generation/edit returns an `interaction_id` and `asset_id`:
-1. Call `generate_image(prompt="Sunlit Scandinavian living room, 16:9")` -> returns `interaction_id: "int_..."`, `asset_id: "img_..."`
-2. Call `edit_image(instruction="Add a cobalt-blue ceramic vase on the table", previous_interaction_id="int_...")`
-3. Repeat without re-uploading bytes!
-
-## Precision Hard-Mask Editing
-
-Pass a base image and a binary PNG mask (white = edit region, black = preserve):
-```python
-edit_image(
-    asset_id="img_1234567890ab",
-    mask_image_url="https://example.com/mask.png",
-    instruction="Change the wall color inside the masked area to warm terracotta."
-)
-```
-
-## Downloading Full-Resolution Images & SVGs
-
-Tool results include inline thumbnail previews AND `download_urls` pointing to the server's built-in `/dl/{asset_id}` endpoint (plus raw `<svg>` markup for `generate_svg`).
-"""
+        """Call this first for the tool list, the catalog workflow, and how to keep editing an image."""
+        logging.getLogger(__name__).info("start_here called")
+        return GUIDE

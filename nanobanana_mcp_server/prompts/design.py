@@ -1,6 +1,5 @@
 from typing import Literal
 from fastmcp import FastMCP
-from ..config.constants import ASPECT_RATIOS
 import logging
 
 
@@ -36,10 +35,9 @@ def register_design_prompts(server: FastMCP):
             )
 
             # Step 2: Add text using this prompt
-            final = generate_image(
-                input_image_path_1=base,
-                mode="edit",
-                prompt=logo_text(
+            final = edit_image(
+                image_path=base,
+                instruction=logo_text(
                     brand="tech startup",
                     text="TechCo",
                     font_style="bold modern sans-serif",

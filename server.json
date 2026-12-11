@@ -7,13 +7,13 @@
     "url": "https://github.com/zhongweili/nanobanana-mcp-server",
     "source": "github"
   },
-  "version": "0.3.0",
+  "version": "3.0.0",
   "packages": [
     {
       "registry_type": "pypi",
       "registry_base_url": "https://pypi.org",
       "identifier": "nanobanana-mcp-server",
-      "version": "0.3.0",
+      "version": "3.0.0",
       "transport": {
         "type": "streamable-http",
         "url": "http://localhost:9000/mcp"

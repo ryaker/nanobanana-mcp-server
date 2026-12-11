@@ -1,6 +1,6 @@
 [project]
 name = "nanobanana-mcp-server"
-version = "0.3.0"
+version = "3.0.0"
 description = "Remote-ready MCP server (Streamable HTTP) for AI image generation and precision editing using Gemini Nano Banana 3 (gemini-nano-banana-3)"
 authors = [
     { name = "Nano Banana Team", email = "team@nanobanana.dev" }
@@ -148,6 +148,7 @@ force-sort-within-sections = true
 
 [tool.pytest.ini_options]
 minversion = "7.0"
+asyncio_mode = "auto"
 addopts = "-ra -q --strict-markers --strict-config"
 testpaths = ["tests"]
 python_files = ["test_*.py", "*_test.py"]
