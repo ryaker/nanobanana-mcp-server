@@ -1,7 +1,5 @@
 """List available reference images for character consistency."""
 
-from typing import Annotated
-from pydantic import Field
 from fastmcp import FastMCP
 try:
     from fastmcp.tools import ToolResult

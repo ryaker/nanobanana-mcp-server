@@ -1,3 +1,5 @@
+> **Out of date.** This is a historical document. The server now uses a single model, Nano Banana 3, through the Interactions API. See README.md.
+
 # Gemini 3 Pro Image - Upgrade Notes
 
 **Upgrade Date:** November 22, 2025

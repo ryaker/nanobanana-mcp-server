@@ -7,7 +7,9 @@ from dotenv import load_dotenv
 from .constants import (
     ASPECT_RATIOS,
     MODEL_NANO_BANANA_3,
-    SUPPORTED_MODELS,
+    SUPPORTED_BACKGROUNDS,
+    SUPPORTED_RESOLUTIONS,
+    SUPPORTED_THINKING_LEVELS,
 )
 
 
@@ -61,8 +63,9 @@ class ServerConfig:
     upload_token: str = ""
     download_token: str = ""
 
-    # Optional Asset Intelligence integration (disabled unless configured)
+    # Optional image catalog integration (disabled unless ASSET_CATALOG_URL is set)
     asset_catalog_url: str = ""
+    catalog_download_url: str = ""
 
     @property
     def output_dir(self) -> str:
@@ -159,6 +162,7 @@ class ServerConfig:
             download_token=os.getenv("DOWNLOAD_TOKEN", "").strip()
             or os.getenv("CATALOG_DOWNLOAD_TOKEN", "").strip(),
             asset_catalog_url=asset_catalog_url,
+            catalog_download_url=os.getenv("CATALOG_DOWNLOAD_URL", "").strip().rstrip("/"),
         )
 
 
@@ -166,20 +170,16 @@ class ServerConfig:
 class GeminiConfig:
     """Gemini API specific configuration.
 
-    Defaults to Gemini Nano Banana 3 (gemini-nano-banana-3) with support for:
-    - Native alpha transparency (background="transparent")
-    - Layer decomposition & object segmentation
-    - Layered SVG generation (task="SVG_LAYERING")
-    - Direct upscaling up to 8K (task="UPSCALE")
-    - Hard mask-based editing (ImageMetadata BASE_IMAGE / MASK)
-    - Stateful multi-turn editing (Interactions API previous_interaction_id)
-    - Dense visual perception (depth, 3D normals, instance segmentation)
-    - Google Web + Image Search grounding
+    The server uses one model, Gemini Nano Banana 3 (gemini-nano-banana-3), through the
+    Interactions API. Set NANOBANANA_MODEL to point at a different model ID if ever needed.
     """
 
     model_name: str = field(
-        default_factory=lambda: os.getenv("GEMINI_IMAGE_MODEL", MODEL_NANO_BANANA_3).strip()
-        or MODEL_NANO_BANANA_3
+        default_factory=lambda: (
+            os.getenv("NANOBANANA_MODEL", "").strip()
+            or os.getenv("GEMINI_IMAGE_MODEL", "").strip()
+            or MODEL_NANO_BANANA_3
+        )
     )
     api_version: str = field(
         default_factory=lambda: os.getenv("GEMINI_API_VERSION", "v1beta").strip() or "v1beta"
@@ -191,18 +191,16 @@ class GeminiConfig:
         default_factory=lambda: os.getenv("GOOGLE_CLOUD_LOCATION", "global").strip() or "global"
     )
 
-    supported_models: tuple = SUPPORTED_MODELS
     max_images_per_request: int = 14
 
     # Image configuration
     max_inline_image_size: int = 25 * 1024 * 1024  # 25MB
     default_image_format: str = "png"
-    default_resolution: str = "2K"  # Options: "0.5K", "1K", "2K", "4K", "8K"
-    supported_resolutions: tuple = ("0.5K", "1K", "2K", "4K", "8K")
-    supported_backgrounds: tuple = ("auto", "opaque", "transparent")
-    supported_tasks: tuple = ("UPSCALE", "SVG_LAYERING")
-    supported_thinking_levels: tuple = ("minimal", "low", "medium", "high")
+    default_resolution: str = "2K"
+    supported_resolutions: tuple = SUPPORTED_RESOLUTIONS
+    supported_backgrounds: tuple = SUPPORTED_BACKGROUNDS
+    supported_thinking_levels: tuple = SUPPORTED_THINKING_LEVELS
 
-    request_timeout: int = 180  # seconds - allows 4K/8K & multi-layer decomposition
+    request_timeout: int = 300  # seconds; 4K/8K images and layer decomposition can take minutes
     supported_aspect_ratios: tuple = tuple(ASPECT_RATIOS)
     enable_grounding: bool = False

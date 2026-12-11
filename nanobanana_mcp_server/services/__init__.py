@@ -3,44 +3,42 @@
 from typing import Optional
 import os
 from .gemini_client import GeminiClient
-from .file_image_service import FileImageService
+from .output_stats_service import OutputStatsService
 from .file_service import FileService
 from .enhanced_image_service import EnhancedImageService
 from .files_api_service import FilesAPIService
 from .image_database_service import ImageDatabaseService
 from .image_storage_service import ImageStorageService
 from .maintenance_service import MaintenanceService
-from .asset_catalog_service import AssetCatalogService, get_asset_catalog_service
+from .catalog_client import CatalogClient, get_catalog_client
 from ..config.settings import ServerConfig, GeminiConfig
 
 # Global service instances (initialized by the server)
 _gemini_client: Optional[GeminiClient] = None
-_file_image_service: Optional[FileImageService] = None
+_output_stats_service: Optional[OutputStatsService] = None
 _file_service: Optional[FileService] = None
 _enhanced_image_service: Optional[EnhancedImageService] = None
 _files_api_service: Optional[FilesAPIService] = None
 _image_database_service: Optional[ImageDatabaseService] = None
 _image_storage_service: Optional[ImageStorageService] = None
 _maintenance_service: Optional[MaintenanceService] = None
-_asset_catalog_service: Optional[AssetCatalogService] = None
 
 
 def initialize_services(server_config: ServerConfig, gemini_config: GeminiConfig):
     """Initialize all services with configurations."""
     global \
         _gemini_client, \
-        _file_image_service, \
+        _output_stats_service, \
         _file_service, \
         _enhanced_image_service, \
         _files_api_service, \
         _image_database_service, \
         _image_storage_service, \
-        _maintenance_service, \
-        _asset_catalog_service
+        _maintenance_service
 
     # Initialize core services
     _gemini_client = GeminiClient(server_config, gemini_config)
-    _file_image_service = FileImageService(_gemini_client, gemini_config, server_config)
+    _output_stats_service = OutputStatsService(server_config.image_output_dir)
     _file_service = FileService(_gemini_client)
 
     # Initialize enhanced services for workflows.md implementation
@@ -51,19 +49,14 @@ def initialize_services(server_config: ServerConfig, gemini_config: GeminiConfig
     _image_storage_service = ImageStorageService(gemini_config, temp_images_dir)
     _files_api_service = FilesAPIService(_gemini_client, _image_database_service)
     _enhanced_image_service = EnhancedImageService(
-        _gemini_client, _files_api_service, _image_database_service, gemini_config, out_dir
+        _gemini_client,
+        _files_api_service,
+        _image_database_service,
+        gemini_config,
+        out_dir,
+        catalog=get_catalog_client(),
     )
     _maintenance_service = MaintenanceService(_files_api_service, _image_database_service, out_dir)
-
-    # Initialize asset catalog service for integration with Asset Intelligence
-    _asset_catalog_service = AssetCatalogService()
-
-
-def get_image_service() -> FileImageService:
-    """Get the image service instance."""
-    if _file_image_service is None:
-        raise RuntimeError("Services not initialized. Call initialize_services() first.")
-    return _file_image_service
 
 
 def get_file_service() -> FileService:
@@ -80,11 +73,11 @@ def get_gemini_client() -> GeminiClient:
     return _gemini_client
 
 
-def get_file_image_service() -> FileImageService:
-    """Get the file image service instance."""
-    if _file_image_service is None:
+def get_output_stats_service() -> OutputStatsService:
+    """Get the output stats service instance."""
+    if _output_stats_service is None:
         raise RuntimeError("Services not initialized. Call initialize_services() first.")
-    return _file_image_service
+    return _output_stats_service
 
 
 def get_enhanced_image_service() -> EnhancedImageService:

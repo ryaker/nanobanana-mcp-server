@@ -1,3 +1,5 @@
+> **Out of date.** This is a historical document. The server now uses a single model, Nano Banana 3, through the Interactions API. See README.md.
+
 # PyPI Publishing Workflow - Reusable Guide
 
 This is a streamlined, reusable workflow for publishing Python packages to PyPI using modern tooling (uv, automated scripts).

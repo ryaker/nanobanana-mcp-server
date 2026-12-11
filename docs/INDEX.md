@@ -1,3 +1,5 @@
+> **Out of date.** This is a historical document. The server now uses a single model, Nano Banana 3, through the Interactions API. See README.md.
+
 # Nano Banana MCP Server - Documentation Index
 
 **Version:** 0.1.4  

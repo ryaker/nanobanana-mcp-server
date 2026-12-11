@@ -34,52 +34,19 @@ ASPECT_RATIOS = [
     "8:1",
 ]
 
-# Model identifiers
+SERVER_VERSION = "3.0.0"
+
+# The one model this server uses. Override with the NANOBANANA_MODEL environment variable.
 MODEL_NANO_BANANA_3 = "gemini-nano-banana-3"
-MODEL_NANO_BANANA_2_1 = "gemini-nano-banana-2.1"
-MODEL_NANO_BANANA_2 = "gemini-3.1-flash-image"
-MODEL_NANO_BANANA_2_LITE = "gemini-3.1-flash-lite-image"
-MODEL_NANO_BANANA_PRO = "gemini-3-pro-image"
-MODEL_NANO_BANANA_1 = "gemini-2.5-flash-image"
 
-# Older "-preview" IDs now return 404 from the Gemini API; map them to the current IDs.
-LEGACY_MODEL_ALIASES = {
-    "gemini-3.1-flash-image-preview": MODEL_NANO_BANANA_2,
-    "gemini-3-pro-image-preview": MODEL_NANO_BANANA_PRO,
-}
-
-
-def normalize_model_name(model):
-    """Return the current Gemini API model ID for a possibly legacy model name."""
-    if not model:
-        return model
-    return LEGACY_MODEL_ALIASES.get(model, model)
-
-
-SUPPORTED_MODELS = (
-    MODEL_NANO_BANANA_3,
-    MODEL_NANO_BANANA_2_1,
-    MODEL_NANO_BANANA_2,
-    MODEL_NANO_BANANA_2_LITE,
-    MODEL_NANO_BANANA_PRO,
-    MODEL_NANO_BANANA_1,
-)
-
-# Parameters that Nano Banana 3 rejects if passed in GenerateContentConfig
-NB3_UNSUPPORTED_SAMPLING_PARAMS = (
-    "temperature",
-    "top_p",
-    "top_k",
-    "seed",
-    "logprobs",
-    "presence_penalty",
-    "frequency_penalty",
-)
+SUPPORTED_RESOLUTIONS = ("1K", "2K", "4K", "8K")
+SUPPORTED_BACKGROUNDS = ("auto", "opaque", "transparent")
+SUPPORTED_THINKING_LEVELS = ("minimal", "medium", "high")
 
 # File processing constants
 THUMBNAIL_SIZE = 256
 TEMP_FILE_SUFFIX = ".tmp"
-MAX_INPUT_IMAGES = 14  # NB3 / Gemini 3 Pro support up to 14 reference images
+MAX_INPUT_IMAGES = 14  # up to 14 input images per request
 MAX_REMOTE_IMAGE_BYTES = 25 * 1024 * 1024  # 25 MB limit for URL/base64 inputs
 
 # Image processing defaults

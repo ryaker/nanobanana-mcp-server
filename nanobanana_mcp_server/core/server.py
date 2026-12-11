@@ -8,6 +8,7 @@ from typing import Any, Dict
 
 from fastmcp import FastMCP
 
+from ..config.constants import SERVER_VERSION
 from ..config.settings import ServerConfig
 
 
@@ -21,6 +22,7 @@ class NanoBananaMCP:
 
         fastmcp_kwargs: Dict[str, Any] = {
             "name": config.server_name,
+            "version": SERVER_VERSION,
             "instructions": self._get_server_instructions(),
             "mask_error_details": config.mask_error_details,
         }
@@ -32,42 +34,37 @@ class NanoBananaMCP:
         self._register_prompts()
 
     def _get_server_instructions(self) -> str:
-        """Get concise instructions for Claude and remote MCP clients."""
-        return """Nano Banana 3 Remote MCP Server (Streamable HTTP) powered by Gemini Nano Banana 3 (`gemini-nano-banana-3`).
+        """Concise instructions for MCP clients."""
+        return """Nano Banana 3 MCP server. One model (gemini-nano-banana-3) handles generation and editing. Call start_here first.
 
-## Core Capabilities & Tools
-- `generate_image`: Generate images (supports `background="transparent"` RGBA PNGs, `resolution` 0.5K–8K, 14 aspect ratios, `brand_colors`, `thinking_level`, `use_grounding`, and remote `image_url`/`image_base64`/`asset_id` references).
-- `edit_image`: Precision editing via natural language, **binary hard masks** (`mask_image_url`/`mask_image_base64`/`mask_asset_id`), or **stateful multi-turn editing** (`previous_interaction_id`).
-- `decompose_layers`: Split a scene or image into Layer 0 (inpainted background plate) + 3–6 transparent RGBA foreground layers.
-- `generate_svg`: Generate self-contained editable layered SVGs (`image/svg+xml` with live `<text>` and `<g>` tags) + PNG preview.
-- `segment_object`: Isolate single or multiple objects onto a transparent RGBA PNG background.
-- `upscale_image`: Directly upscale images to `2K`, `4K`, or `8K`.
-- `dense_perception`: Generate pixel-aligned `metric_depth`, `surface_normals`, or `instance_segmentation` maps.
-- Specialized tools: `generate_icon`, `generate_pattern`, `generate_diagram`, `restore_image`, `generate_story`, `list_reference_images`, `show_output_stats`, `maintenance`, `start_here`.
+## Tools
+- generate_image: new images, optionally guided by reference images (url, base64, asset_id, catalog_id, server path). Supports transparent RGBA output, 1K-8K, 14 aspect ratios, grounding, and thinking levels.
+- edit_image: change an existing image with plain language, a binary hard mask, or a previous_interaction_id for multi-turn edits. The image can come from any source, including the image catalog (catalog_id).
+- decompose_layers, generate_svg, segment_object, upscale_image, dense_perception: Nano Banana 3 workflows.
+- search_catalog, get_catalog_image: find and fetch images already in the image catalog (when the server has one).
+- list_reference_images, show_output_stats, maintenance: housekeeping.
 
-## Remote Workflow Tips
-1. Pass `asset_id` (from any prior tool response) or `image_url` / `image_base64` directly — no local filesystem access required.
-2. Chain multi-turn edits with `previous_interaction_id` from the prior tool response to refine results without re-uploading bytes.
-3. Full-resolution images and SVGs are available via the returned `download_urls` (`/dl/{asset_id}`)."""
+## Tips
+1. Every result has an asset_id and an interaction_id. Pass interaction_id as previous_interaction_id to keep editing without re-uploading.
+2. When the catalog is on, every output also gets a catalog_id. Use catalog_id as the image input to edit or reuse anything generated earlier.
+3. Full-size files come back as download links in download_urls."""
 
     def _register_tools(self):
-        from ..tools.documentation_tools import register_documentation_tools
+        from ..tools.catalog_tools import register_catalog_tools
         from ..tools.generate_image import register_generate_image_tool
         from ..tools.list_references import register_list_references_tool
         from ..tools.maintenance import register_maintenance_tool
         from ..tools.nano_banana_3_tools import register_nano_banana_3_tools
         from ..tools.output_stats import register_output_stats_tool
-        from ..tools.specialized_generation import register_specialized_tools
         from ..tools.start_here import register_start_here_tool
 
         register_start_here_tool(self.server)
         register_generate_image_tool(self.server)
         register_nano_banana_3_tools(self.server)
-        register_specialized_tools(self.server)
+        register_catalog_tools(self.server)
         register_list_references_tool(self.server)
         register_output_stats_tool(self.server)
         register_maintenance_tool(self.server)
-        register_documentation_tools(self.server)
 
     def _register_resources(self):
         from ..resources.file_metadata import register_file_metadata_resource

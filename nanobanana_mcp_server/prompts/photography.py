@@ -1,6 +1,5 @@
 from typing import Literal
 from fastmcp import FastMCP
-from ..config.constants import ASPECT_RATIOS
 import logging
 
 

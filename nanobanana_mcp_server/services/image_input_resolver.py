@@ -1,12 +1,14 @@
 """Unified input image resolver for remote and local MCP clients.
 
 Supports resolving images from:
-1. Direct base64 or data URI (`image_base64`)
-2. Remote HTTP/HTTPS URL (`image_url`, with SSRF protection)
-3. Previously generated asset ID (`asset_id`, looked up in ImageDatabaseService)
-4. Gemini Files API ID (`file_id`, e.g. 'files/abc123')
-5. Named reference from registry (`reference_name`)
-6. Local file path or filename (`file_path`, via file_discovery)
+1. Direct base64 or data URI (image_base64)
+2. Remote HTTP/HTTPS URL (image_url, with SSRF protection)
+3. Previously generated asset ID (asset_id, looked up in ImageDatabaseService). If the id is not
+   known locally and the image catalog is enabled, it is fetched from the catalog.
+4. Image catalog ID (catalog_id, or an asset_id written as "catalog:<id>"), fetched from the catalog
+5. Gemini Files API ID (file_id, e.g. 'files/abc123')
+6. Named reference from registry (reference_name)
+7. Local file path or filename (image_path, via file_discovery)
 """
 
 from __future__ import annotations
@@ -28,6 +30,12 @@ from ..config.constants import MAX_REMOTE_IMAGE_BYTES, SUPPORTED_IMAGE_TYPES
 from ..config.references import load_references, resolve_reference
 from ..core.exceptions import ValidationError
 from ..utils.file_discovery import find_image_file
+from .catalog_client import (
+    CATALOG_ID_PREFIX,
+    CatalogError,
+    get_catalog_client,
+    strip_catalog_prefix,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +52,7 @@ class ResolvedImage:
     file_path: Optional[str] = None
     file_id: Optional[str] = None
     asset_id: Optional[str] = None
+    catalog_id: Optional[str] = None
 
     @property
     def base64_data(self) -> str:
@@ -165,12 +174,33 @@ def load_image_from_path(path_or_name: str) -> ResolvedImage:
     )
 
 
+def load_image_from_catalog(catalog_ref: str) -> ResolvedImage:
+    """Fetch an image from the image catalog by id ("catalog:<id>" or a bare id)."""
+    catalog = get_catalog_client()
+    if not catalog.enabled:
+        raise ValidationError(
+            "The image catalog is not configured on this server (ASSET_CATALOG_URL is not set)."
+        )
+    catalog_id = strip_catalog_prefix(catalog_ref)
+    try:
+        data, mime_type, _filename = catalog.fetch_image(catalog_id)
+    except CatalogError as e:
+        raise ValidationError(str(e)) from e
+    return ResolvedImage(
+        data=data,
+        mime_type=mime_type,
+        source_label=f"{CATALOG_ID_PREFIX}{catalog_id}",
+        catalog_id=catalog_id,
+    )
+
+
 def resolve_single_image(
     *,
     image_path: Optional[str] = None,
     image_url: Optional[str] = None,
     image_base64: Optional[str] = None,
     asset_id: Optional[str] = None,
+    catalog_id: Optional[str] = None,
     file_id: Optional[str] = None,
     reference_name: Optional[str] = None,
     db_service=None,
@@ -184,9 +214,21 @@ def resolve_single_image(
         data, mime = fetch_image_url(image_url)
         return ResolvedImage(data=data, mime_type=mime, source_label=image_url)
 
+    if catalog_id:
+        return load_image_from_catalog(catalog_id)
+
+    if asset_id and asset_id.lower().startswith(CATALOG_ID_PREFIX):
+        return load_image_from_catalog(asset_id)
+
     if asset_id and db_service is not None:
         record = db_service.get_by_asset_id(asset_id)
         if not record:
+            # Not a local asset: try the image catalog before giving up.
+            if get_catalog_client().enabled:
+                try:
+                    return load_image_from_catalog(asset_id)
+                except ValidationError:
+                    pass
             raise ValidationError(f"Unknown asset_id: {asset_id}")
         if not os.path.exists(record.path):
             raise ValidationError(f"Asset file missing on disk for asset_id={asset_id}")

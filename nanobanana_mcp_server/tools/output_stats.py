@@ -8,7 +8,7 @@ try:
 except ImportError:  # older fastmcp releases
     from fastmcp.tools.tool import ToolResult
 from mcp.types import TextContent
-from ..services import get_file_image_service
+from ..services import get_output_stats_service
 import logging
 
 
@@ -33,7 +33,7 @@ def register_output_stats_tool(server: FastMCP):
         try:
             logger.info("Getting output directory stats")
 
-            file_service = get_file_image_service()
+            file_service = get_output_stats_service()
             stats = file_service.get_output_stats()
 
             if "error" in stats:

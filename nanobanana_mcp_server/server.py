@@ -3,7 +3,7 @@
 Nano Banana 3 MCP Server - Main Entry Point
 
 Remote-ready MCP server (Streamable HTTP + stdio) powered by Gemini Nano Banana 3
-(gemini-nano-banana-3), with backward support for Nano Banana 2, Pro, and 1.
+(gemini-nano-banana-3) through the Interactions API.
 """
 
 import logging
@@ -37,10 +37,8 @@ def create_wrapper_app() -> NanoBananaMCP:
     logger.info(f"Gemini model: {gemini_config.model_name} (api_version={gemini_config.api_version})")
 
     services.initialize_services(server_config, gemini_config)
-    image_service = services.get_image_service()
 
     app = NanoBananaMCP(server_config)
-    app.image_service = image_service
 
     logger.info("Server initialized successfully")
     return app

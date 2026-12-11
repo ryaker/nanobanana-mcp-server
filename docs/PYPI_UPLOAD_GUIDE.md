@@ -1,3 +1,5 @@
+> **Out of date.** This is a historical document. The server now uses a single model, Nano Banana 3, through the Interactions API. See README.md.
+
 # PyPI Upload Guide for Nano Banana MCP Server
 
 This guide will help you upload your MCP server to PyPI so users can install it with `uvx`.
