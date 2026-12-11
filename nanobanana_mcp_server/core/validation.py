@@ -2,7 +2,7 @@
 
 from typing import List, Optional
 import re
-from ..config.constants import SUPPORTED_IMAGE_TYPES
+from ..config.constants import MAX_INPUT_IMAGES, SUPPORTED_IMAGE_TYPES
 from .exceptions import ValidationError
 
 
@@ -31,8 +31,8 @@ def validate_image_count(n: int) -> None:
     if not isinstance(n, int):
         raise ValidationError("Image count must be an integer")
 
-    if n < 1 or n > 4:
-        raise ValidationError("Image count must be between 1 and 4")
+    if n < 1 or n > MAX_INPUT_IMAGES:
+        raise ValidationError(f"Image count must be between 1 and {MAX_INPUT_IMAGES}")
 
 
 def validate_image_format(mime_type: str) -> None:
@@ -57,7 +57,7 @@ def validate_base64_image(image_b64: str) -> None:
 
         base64.b64decode(image_b64, validate=True)
     except Exception as e:
-        raise ValidationError(f"Invalid base64 image data: {e}")
+        raise ValidationError(f"Invalid base64 image data: {e}") from e
 
 
 def validate_image_list_consistency(
@@ -76,16 +76,16 @@ def validate_image_list_consistency(
             "must have the same length"
         )
 
-    if len(images_b64) > 4:
-        raise ValidationError("Maximum 4 input images allowed")
+    if len(images_b64) > MAX_INPUT_IMAGES:
+        raise ValidationError(f"Maximum {MAX_INPUT_IMAGES} input images allowed")
 
     # Validate each image and MIME type
-    for i, (img_b64, mime_type) in enumerate(zip(images_b64, mime_types)):
+    for i, (img_b64, mime_type) in enumerate(zip(images_b64, mime_types, strict=False)):
         try:
             validate_base64_image(img_b64)
             validate_image_format(mime_type)
         except ValidationError as e:
-            raise ValidationError(f"Invalid image {i + 1}: {e}")
+            raise ValidationError(f"Invalid image {i + 1}: {e}") from e
 
 
 def validate_file_path(path: str) -> None:

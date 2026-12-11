@@ -1,19 +1,14 @@
 """
-Image Database Service for tracking generated images with Files API integration.
-
-Implements the DB/Index layer shown in workflows.md for tracking:
-- Local file paths and thumbnails
-- Files API metadata (file_id, file_uri, expires_at)
-- Parent/child relationships for edits
-- Generation and editing metadata
+Image Database Service for tracking generated images, SVGs, and multi-turn interactions.
 """
 
-import sqlite3
-import json
-import os
 from datetime import datetime, timedelta
-from typing import Dict, Any, List, Optional, NamedTuple
+import json
 import logging
+import os
+import sqlite3
+from typing import Any, Dict, List, NamedTuple, Optional
+import uuid
 
 
 class ImageRecord(NamedTuple):
@@ -31,34 +26,28 @@ class ImageRecord(NamedTuple):
     expires_at: Optional[datetime]
     parent_file_id: Optional[str]
     metadata: Dict[str, Any]
-    created_at: datetime
-    updated_at: datetime
+    created_at: Optional[datetime]
+    updated_at: Optional[datetime]
+    asset_id: Optional[str] = None
+    interaction_id: Optional[str] = None
 
 
 class ImageDatabaseService:
-    """Database service for tracking image metadata and Files API integration."""
+    """Database service for tracking image metadata, asset IDs, and Files API integration."""
 
     def __init__(self, db_path: Optional[str] = None):
-        """Initialize database service.
-
-        Args:
-            db_path: Path to SQLite database file. Defaults to OUT_DIR/images.db
-        """
         self.db_path = db_path or os.path.join("output", "images.db")
         self.logger = logging.getLogger(__name__)
-
-        # Ensure directory exists
         os.makedirs(os.path.dirname(self.db_path), exist_ok=True)
-
-        # Initialize database
         self._init_db()
 
     def _init_db(self):
-        """Initialize database schema."""
+        """Initialize database schema and run lightweight migrations."""
         with sqlite3.connect(self.db_path) as conn:
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS images (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    asset_id TEXT,
                     path TEXT NOT NULL,
                     thumb_path TEXT NOT NULL,
                     mime_type TEXT NOT NULL,
@@ -69,20 +58,34 @@ class ImageDatabaseService:
                     file_uri TEXT,
                     expires_at TIMESTAMP,
                     parent_file_id TEXT,
+                    interaction_id TEXT,
                     metadata TEXT,
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                 )
             """)
 
-            # Create indexes for efficient lookups
+            # Safe schema migration for existing DBs
+            cols = {
+                row[1] for row in conn.execute("PRAGMA table_info(images)").fetchall()
+            }
+            if "asset_id" not in cols:
+                conn.execute("ALTER TABLE images ADD COLUMN asset_id TEXT")
+            if "interaction_id" not in cols:
+                conn.execute("ALTER TABLE images ADD COLUMN interaction_id TEXT")
+
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_asset_id ON images(asset_id)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_file_id ON images(file_id)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_parent_file_id ON images(parent_file_id)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_expires_at ON images(expires_at)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_path ON images(path)")
-
             conn.commit()
             self.logger.info(f"Database initialized at {self.db_path}")
+
+    @staticmethod
+    def generate_asset_id() -> str:
+        """Generate a short stable asset ID for remote download and referencing."""
+        return f"img_{uuid.uuid4().hex[:12]}"
 
     def upsert_image(
         self,
@@ -97,48 +100,33 @@ class ImageDatabaseService:
         expires_at: Optional[datetime] = None,
         parent_file_id: Optional[str] = None,
         metadata: Optional[Dict[str, Any]] = None,
+        asset_id: Optional[str] = None,
+        interaction_id: Optional[str] = None,
     ) -> int:
-        """
-        Insert or update image record.
-
-        Args:
-            path: Local file path to full-resolution image
-            thumb_path: Local file path to thumbnail
-            mime_type: MIME type of the image
-            width: Image width in pixels
-            height: Image height in pixels
-            size_bytes: File size in bytes
-            file_id: Gemini Files API file ID (e.g., 'files/abc123')
-            file_uri: Gemini Files API file URI
-            expires_at: When the Files API entry expires (~48h from upload)
-            parent_file_id: For edits, the file_id of the original image
-            metadata: Additional metadata as JSON
-
-        Returns:
-            Database ID of the inserted/updated record
-        """
+        """Insert or update an image/SVG record and return its row ID."""
         metadata_json = json.dumps(metadata or {})
         now = datetime.now()
 
-        # Default expires_at to 48 hours from now if file_id is provided
         if file_id and expires_at is None:
             expires_at = now + timedelta(hours=48)
 
         with sqlite3.connect(self.db_path) as conn:
-            # Check if record already exists by path
-            existing = conn.execute("SELECT id FROM images WHERE path = ?", (path,)).fetchone()
+            existing = conn.execute(
+                "SELECT id, asset_id FROM images WHERE path = ?", (path,)
+            ).fetchone()
 
             if existing:
-                # Update existing record
+                resolved_asset_id = asset_id or existing[1] or self.generate_asset_id()
                 conn.execute(
                     """
-                    UPDATE images 
-                    SET thumb_path = ?, mime_type = ?, width = ?, height = ?, 
+                    UPDATE images
+                    SET asset_id = ?, thumb_path = ?, mime_type = ?, width = ?, height = ?,
                         size_bytes = ?, file_id = ?, file_uri = ?, expires_at = ?,
-                        parent_file_id = ?, metadata = ?, updated_at = ?
+                        parent_file_id = ?, interaction_id = ?, metadata = ?, updated_at = ?
                     WHERE id = ?
-                """,
+                    """,
                     (
+                        resolved_asset_id,
                         thumb_path,
                         mime_type,
                         width,
@@ -148,23 +136,25 @@ class ImageDatabaseService:
                         file_uri,
                         expires_at,
                         parent_file_id,
+                        interaction_id,
                         metadata_json,
                         now,
                         existing[0],
                     ),
                 )
                 record_id = existing[0]
-                self.logger.debug(f"Updated image record {record_id} for {path}")
             else:
-                # Insert new record
+                resolved_asset_id = asset_id or self.generate_asset_id()
                 cursor = conn.execute(
                     """
-                    INSERT INTO images 
-                    (path, thumb_path, mime_type, width, height, size_bytes,
-                     file_id, file_uri, expires_at, parent_file_id, metadata, created_at, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
+                    INSERT INTO images
+                    (asset_id, path, thumb_path, mime_type, width, height, size_bytes,
+                     file_id, file_uri, expires_at, parent_file_id, interaction_id,
+                     metadata, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
                     (
+                        resolved_asset_id,
                         path,
                         thumb_path,
                         mime_type,
@@ -175,146 +165,100 @@ class ImageDatabaseService:
                         file_uri,
                         expires_at,
                         parent_file_id,
+                        interaction_id,
                         metadata_json,
                         now,
                         now,
                     ),
                 )
                 record_id = cursor.lastrowid
-                self.logger.info(f"Inserted new image record {record_id} for {path}")
 
             conn.commit()
             return record_id
+
+    def get_by_asset_id(self, asset_id: str) -> Optional[ImageRecord]:
+        """Get image record by public asset_id."""
+        with sqlite3.connect(self.db_path) as conn:
+            conn.row_factory = sqlite3.Row
+            row = conn.execute(
+                "SELECT * FROM images WHERE asset_id = ?", (asset_id,)
+            ).fetchone()
+            return self._row_to_record(row) if row else None
 
     def get_by_file_id(self, file_id: str) -> Optional[ImageRecord]:
         """Get image record by Files API file_id."""
         with sqlite3.connect(self.db_path) as conn:
             conn.row_factory = sqlite3.Row
-            row = conn.execute("SELECT * FROM images WHERE file_id = ?", (file_id,)).fetchone()
-
-            if row:
-                return self._row_to_record(row)
-            return None
+            row = conn.execute(
+                "SELECT * FROM images WHERE file_id = ?", (file_id,)
+            ).fetchone()
+            return self._row_to_record(row) if row else None
 
     def get_by_path(self, path: str) -> Optional[ImageRecord]:
         """Get image record by local file path."""
         with sqlite3.connect(self.db_path) as conn:
             conn.row_factory = sqlite3.Row
             row = conn.execute("SELECT * FROM images WHERE path = ?", (path,)).fetchone()
-
-            if row:
-                return self._row_to_record(row)
-            return None
+            return self._row_to_record(row) if row else None
 
     def get_by_id(self, record_id: int) -> Optional[ImageRecord]:
         """Get image record by database ID."""
         with sqlite3.connect(self.db_path) as conn:
             conn.row_factory = sqlite3.Row
             row = conn.execute("SELECT * FROM images WHERE id = ?", (record_id,)).fetchone()
-
-            if row:
-                return self._row_to_record(row)
-            return None
+            return self._row_to_record(row) if row else None
 
     def list_expired_files(self, buffer_minutes: int = 30) -> List[ImageRecord]:
-        """
-        List Files API entries that are expired or will expire soon.
-
-        Args:
-            buffer_minutes: Consider files expiring within this many minutes
-
-        Returns:
-            List of image records with expired or soon-to-expire Files API entries
-        """
         cutoff_time = datetime.now() + timedelta(minutes=buffer_minutes)
-
         with sqlite3.connect(self.db_path) as conn:
             conn.row_factory = sqlite3.Row
             rows = conn.execute(
                 """
-                SELECT * FROM images 
-                WHERE file_id IS NOT NULL 
-                  AND expires_at IS NOT NULL 
+                SELECT * FROM images
+                WHERE file_id IS NOT NULL
+                  AND expires_at IS NOT NULL
                   AND expires_at <= ?
                 ORDER BY expires_at ASC
-            """,
+                """,
                 (cutoff_time,),
             ).fetchall()
-
             return [self._row_to_record(row) for row in rows]
 
     def update_files_api_info(
         self, record_id: int, file_id: str, file_uri: str, expires_at: Optional[datetime] = None
     ) -> bool:
-        """
-        Update Files API information for an existing record.
-
-        Args:
-            record_id: Database record ID
-            file_id: New Files API file ID
-            file_uri: New Files API file URI
-            expires_at: New expiration time (defaults to 48h from now)
-
-        Returns:
-            True if update was successful
-        """
         if expires_at is None:
             expires_at = datetime.now() + timedelta(hours=48)
 
         with sqlite3.connect(self.db_path) as conn:
             result = conn.execute(
                 """
-                UPDATE images 
+                UPDATE images
                 SET file_id = ?, file_uri = ?, expires_at = ?, updated_at = ?
                 WHERE id = ?
-            """,
+                """,
                 (file_id, file_uri, expires_at, datetime.now(), record_id),
             )
-
             conn.commit()
-            success = result.rowcount > 0
-
-            if success:
-                self.logger.debug(f"Updated Files API info for record {record_id}")
-            else:
-                self.logger.warning(f"No record found with ID {record_id}")
-
-            return success
+            return result.rowcount > 0
 
     def clear_files_api_info(self, record_id: int) -> bool:
-        """
-        Clear Files API information when file expires or is deleted.
-
-        Args:
-            record_id: Database record ID
-
-        Returns:
-            True if update was successful
-        """
         with sqlite3.connect(self.db_path) as conn:
             result = conn.execute(
                 """
-                UPDATE images 
+                UPDATE images
                 SET file_id = NULL, file_uri = NULL, expires_at = NULL, updated_at = ?
                 WHERE id = ?
-            """,
+                """,
                 (datetime.now(), record_id),
             )
-
             conn.commit()
-            success = result.rowcount > 0
-
-            if success:
-                self.logger.debug(f"Cleared Files API info for record {record_id}")
-
-            return success
+            return result.rowcount > 0
 
     def get_usage_stats(self) -> Dict[str, Any]:
-        """Get database usage statistics."""
         with sqlite3.connect(self.db_path) as conn:
-            # Total records and sizes
             stats_row = conn.execute("""
-                SELECT 
+                SELECT
                     COUNT(*) as total_images,
                     SUM(size_bytes) as total_size_bytes,
                     COUNT(CASE WHEN file_id IS NOT NULL THEN 1 END) as uploaded_to_files_api,
@@ -322,15 +266,14 @@ class ImageDatabaseService:
                 FROM images
             """).fetchone()
 
-            # Files API expiration status
             now = datetime.now()
             expiration_row = conn.execute(
                 """
-                SELECT 
+                SELECT
                     COUNT(CASE WHEN expires_at IS NOT NULL AND expires_at <= ? THEN 1 END) as expired,
                     COUNT(CASE WHEN expires_at IS NOT NULL AND expires_at > ? THEN 1 END) as active
                 FROM images
-            """,
+                """,
                 (now, now),
             ).fetchone()
 
@@ -345,48 +288,28 @@ class ImageDatabaseService:
             }
 
     def cleanup_missing_files(self) -> int:
-        """
-        Remove database records for files that no longer exist on disk.
-
-        Returns:
-            Number of records removed
-        """
         removed_count = 0
-
         with sqlite3.connect(self.db_path) as conn:
             conn.row_factory = sqlite3.Row
             all_records = conn.execute("SELECT * FROM images").fetchall()
 
             for row in all_records:
                 record = self._row_to_record(row)
-
-                # Check if both main file and thumbnail exist
                 main_exists = os.path.exists(record.path)
-                thumb_exists = os.path.exists(record.thumb_path)
-
+                thumb_exists = (not record.thumb_path) or os.path.exists(record.thumb_path)
                 if not main_exists or not thumb_exists:
                     conn.execute("DELETE FROM images WHERE id = ?", (record.id,))
                     removed_count += 1
-                    self.logger.info(
-                        f"Removed record {record.id}: main={main_exists}, thumb={thumb_exists}"
-                    )
 
             conn.commit()
-
-        if removed_count > 0:
-            self.logger.info(f"Cleaned up {removed_count} missing file records")
-
         return removed_count
 
     def _row_to_record(self, row: sqlite3.Row) -> ImageRecord:
-        """Convert database row to ImageRecord."""
         metadata = json.loads(row["metadata"]) if row["metadata"] else {}
-
-        # Parse timestamps
         created_at = datetime.fromisoformat(row["created_at"]) if row["created_at"] else None
         updated_at = datetime.fromisoformat(row["updated_at"]) if row["updated_at"] else None
         expires_at = datetime.fromisoformat(row["expires_at"]) if row["expires_at"] else None
-
+        keys = row.keys()
         return ImageRecord(
             id=row["id"],
             path=row["path"],
@@ -402,4 +325,6 @@ class ImageDatabaseService:
             metadata=metadata,
             created_at=created_at,
             updated_at=updated_at,
+            asset_id=row["asset_id"] if "asset_id" in keys else None,
+            interaction_id=row["interaction_id"] if "interaction_id" in keys else None,
         )

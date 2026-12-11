@@ -12,8 +12,8 @@ Use this skill before generating to select the optimal model. Sources: [Google A
 
 | Model ID | Alias | Speed | 1K / 2K / 4K | Best For |
 |----------|-------|-------|---------------|----------|
-| `gemini-3.1-flash-image-preview` | Nano Banana 2 | 4–6s | $0.067 / $0.101 / $0.151 | **DEFAULT** — object fidelity, grounding, thinking |
-| `gemini-3-pro-image-preview` | Nano Banana Pro | 10–20s | $0.067 / $0.134 / $0.240 | Character consistency, max lighting/texture, 4K |
+| `gemini-3.1-flash-image` | Nano Banana 2 | 4–6s | $0.067 / $0.101 / $0.151 | **DEFAULT** — object fidelity, grounding, thinking |
+| `gemini-3-pro-image` | Nano Banana Pro | 10–20s | $0.067 / $0.134 / $0.240 | Character consistency, max lighting/texture, 4K |
 | `gemini-2.5-flash-image` | Nano Banana | 10–15s | $0.039 flat | Budget drafts, cost-constrained workflows |
 
 > **0.5K draft tier** (NB2 only): $0.045/image — fast previews before committing to 2K/4K.
@@ -49,7 +49,7 @@ What's your PRIMARY requirement?
 │
 ├─ CHARACTER / PERSON consistency across a series
 │  └─ Nano Banana Pro + up to 5 character reference images
-│     model="gemini-3-pro-image-preview"
+│     model="gemini-3-pro-image"
 │
 ├─ REAL-TIME DATA (stats, current events, live info)
 │  └─ Nano Banana 2 + use_grounding=True
@@ -84,7 +84,7 @@ Reproduce specific items with precision — products, props, logos, brand assets
 mcp__nanobanana__generate_image(
     prompt="Place THIS SHOE on a wooden floor with morning light. Use image 1 as the exact shoe reference.",
     input_image_path_1="/path/to/shoe.png",
-    model="gemini-3.1-flash-image-preview",  # default
+    model="gemini-3.1-flash-image",  # default
 )
 ```
 **Prompting tip**: Explicitly label references: "this shoe", "this logo", "the product in image 1" — don't assume the model knows which image is which.
@@ -108,7 +108,7 @@ mcp__nanobanana__generate_image(
 ### Image Search Grounding (NB2-exclusive)
 Enables Google Image Search retrieval before generation — improves accuracy for real-world subjects.
 
-> ⚠️ **Active regression (March 3, 2026+)**: Grounding returning no data. [Reported issue](https://discuss.ai.google.dev/t/regression-image-search-grounding-returns-no-data-since-3-mar-2026-worked-on-2-mar-2026-gemini-3-1-flash-image-preview/128462). Check before relying on it in production.
+> ⚠️ **Active regression (March 3, 2026+)**: Grounding returning no data. [Reported issue](https://discuss.ai.google.dev/t/regression-image-search-grounding-returns-no-data-since-3-mar-2026-worked-on-2-mar-2026-gemini-3.1-flash-image/128462). Check before relying on it in production.
 
 ```python
 mcp__nanobanana__generate_image(
@@ -178,7 +178,7 @@ SCENE: Character walking through a rain-soaked city street at night, neon reflec
 PRESERVE: Face, hair color and style, eye color, facial structure, skin tone.
 ALLOW: Pose, expression, clothing appropriate for scene.""",
     input_image_path_1="/path/to/character_reference.png",
-    model="gemini-3-pro-image-preview",
+    model="gemini-3-pro-image",
 )
 ```
 

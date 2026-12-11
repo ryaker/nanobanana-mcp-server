@@ -38,7 +38,7 @@ mcp__nanobanana__generate_image(
     prompt="Corporate executive in navy suit, soft studio lighting, 8K quality",
     aspect_ratio="16:9",           # Landscape format
     resolution="4K",                # Maximum quality
-    model="gemini-3-pro-image-preview",  # High quality model (default)
+    model="gemini-3-pro-image",  # High quality model (default)
     n=2,                           # Generate 2 variations
     negative_prompt="blurry, distorted, low quality",
     system_instruction="Maintain photorealistic quality throughout"
@@ -69,7 +69,7 @@ mcp__nanobanana__generate_image(
 
 ### Gemini 3 Pro Image (Default)
 
-**Model ID:** `gemini-3-pro-image-preview`
+**Model ID:** `gemini-3-pro-image`
 
 **When to Use:**
 - Production-quality images
@@ -93,14 +93,14 @@ mcp__nanobanana__generate_image(
 ```python
 mcp__nanobanana__generate_image(
     prompt="Professional portrait with complex hand gesture (thumbs up), photorealistic",
-    model="gemini-3-pro-image-preview",
+    model="gemini-3-pro-image",
     resolution="2K"
 )
 ```
 
 ### Gemini 2.5 Flash Image
 
-**Model ID:** `gemini-2.5-flash-image-preview`
+**Model ID:** `gemini-2.5-flash-image`
 
 **When to Use:**
 - Rapid iteration and testing
@@ -122,7 +122,7 @@ mcp__nanobanana__generate_image(
 ```python
 mcp__nanobanana__generate_image(
     prompt="Simple product photo on white background",
-    model="gemini-2.5-flash-image-preview"  # Explicitly override default
+    model="gemini-2.5-flash-image"  # Explicitly override default
 )
 ```
 
@@ -315,7 +315,7 @@ mcp__nanobanana__generate_image(
 mcp__nanobanana__generate_image(
     prompt="Ultra high-quality product photography for print catalog",
     resolution="4K",
-    model="gemini-3-pro-image-preview"  # Required for 4K
+    model="gemini-3-pro-image"  # Required for 4K
 )
 ```
 
@@ -620,7 +620,7 @@ mcp__nanobanana__generate_image(
     - Professional sci-fi portrait
     - Square composition
     """,
-    model="gemini-3-pro-image-preview",  # Required for complex gestures
+    model="gemini-3-pro-image",  # Required for complex gestures
     aspect_ratio="1:1"
 )
 ```
@@ -752,7 +752,7 @@ mcp__nanobanana__generate_image(
               - 16:9 landscape format suitable for social media
               """,
     use_grounding=True,  # Enable real-time Google Search data
-    model="gemini-3-pro-image-preview",  # Required
+    model="gemini-3-pro-image",  # Required
     aspect_ratio="16:9"
 )
 ```
@@ -774,7 +774,7 @@ mcp__nanobanana__generate_image(
               - Ultra-wide 21:9 format for dashboard display
               """,
     use_grounding=True,
-    model="gemini-3-pro-image-preview",
+    model="gemini-3-pro-image",
     aspect_ratio="21:9"
 )
 ```
@@ -796,7 +796,7 @@ mcp__nanobanana__generate_image(
               - Easy to read schedule format
               """,
     use_grounding=True,
-    model="gemini-3-pro-image-preview",
+    model="gemini-3-pro-image",
     aspect_ratio="9:16"  # Mobile format
 )
 ```
@@ -818,7 +818,7 @@ mcp__nanobanana__generate_image(
               - Square format for Instagram
               """,
     use_grounding=True,
-    model="gemini-3-pro-image-preview",
+    model="gemini-3-pro-image",
     aspect_ratio="1:1"
 )
 ```
@@ -870,7 +870,7 @@ mcp__nanobanana__generate_image(
               """,
     aspect_ratio="2:3",
     resolution="2K",
-    model="gemini-3-pro-image-preview"
+    model="gemini-3-pro-image"
 )
 ```
 
@@ -942,7 +942,7 @@ for color in colors:
                   Style: Modern, minimalist, bold colors
                   """,
         aspect_ratio="1:1",
-        model="gemini-3-pro-image-preview"
+        model="gemini-3-pro-image"
     )
 ```
 
@@ -1028,7 +1028,7 @@ mcp__nanobanana__generate_image(
               """,
     aspect_ratio="3:4",
     resolution="4K",  # Essential for large print
-    model="gemini-3-pro-image-preview"
+    model="gemini-3-pro-image"
 )
 ```
 
@@ -1134,13 +1134,13 @@ prompt="""...
 # Use Gemini 3 Pro for:
 mcp__nanobanana__generate_image(
     prompt="Professional headshot with complex hand gesture",
-    model="gemini-3-pro-image-preview"  # Complex anatomy
+    model="gemini-3-pro-image"  # Complex anatomy
 )
 
 # Use Gemini 2.5 Flash for:
 mcp__nanobanana__generate_image(
     prompt="Simple product on white background for quick test",
-    model="gemini-2.5-flash-image-preview"  # Fast iteration
+    model="gemini-2.5-flash-image"  # Fast iteration
 )
 ```
 
@@ -1270,7 +1270,7 @@ mcp__nanobanana__generate_image(
               - All fingers anatomically correct and clearly visible
               - Hand well-lit and in focus
               ...""",
-    model="gemini-3-pro-image-preview"  # Critical for hand accuracy
+    model="gemini-3-pro-image"  # Critical for hand accuracy
 )
 ```
 
@@ -1341,7 +1341,7 @@ prompt="""Brand colors:
 mcp__nanobanana__generate_image(
     prompt="High-quality product shot for print catalog",
     resolution="4K",  # Maximum detail
-    model="gemini-3-pro-image-preview"
+    model="gemini-3-pro-image"
 )
 ```
 

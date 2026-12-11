@@ -116,7 +116,7 @@ mcp__nanobanana__generate_image(
 # Override default to use Flash
 mcp__nanobanana__generate_image(
     prompt="Quick test of product layout",
-    model="gemini-2.5-flash-image-preview"
+    model="gemini-2.5-flash-image"
 )
 ```
 

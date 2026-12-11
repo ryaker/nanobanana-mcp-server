@@ -1,7 +1,7 @@
 # Gemini 3 Pro Image - Upgrade Notes
 
 **Upgrade Date:** November 22, 2025
-**Default Model Changed:** From `gemini-2.5-flash-image-preview` to `gemini-3-pro-image-preview`
+**Default Model Changed:** From `gemini-2.5-flash-image` to `gemini-3-pro-image`
 
 ---
 
@@ -16,10 +16,10 @@ The MCP server now defaults to **Gemini 3 Pro Image** for all generations, provi
 # File: nanobanana_mcp_server/config/settings.py (line 57)
 
 # BEFORE (v0.1.4 and earlier):
-model_name: str = "gemini-2.5-flash-image-preview"
+model_name: str = "gemini-2.5-flash-image"
 
 # AFTER (v0.1.5+):
-model_name: str = "gemini-3-pro-image-preview"
+model_name: str = "gemini-3-pro-image"
 ```
 
 ### All Other Options Remain Optional
@@ -115,7 +115,7 @@ Explicitly specify the model:
 ```python
 mcp__nanobanana__generate_image(
     prompt="Quick test layout",
-    model="gemini-2.5-flash-image-preview"  # Override default
+    model="gemini-2.5-flash-image"  # Override default
 )
 ```
 
@@ -127,7 +127,7 @@ Now available with Gemini 3 Pro:
 mcp__nanobanana__generate_image(
     prompt="High-quality product photo for print catalog",
     resolution="4K",  # Optional upgrade from 2K default
-    model="gemini-3-pro-image-preview"  # Required for 4K
+    model="gemini-3-pro-image"  # Required for 4K
 )
 ```
 
@@ -153,7 +153,7 @@ mcp__nanobanana__generate_image(
               - Ring and pinky fingers together
               - Wide V-split between
               - Thumb extended outward""",
-    model="gemini-3-pro-image-preview"  # Required for accuracy
+    model="gemini-3-pro-image"  # Required for accuracy
 )
 ```
 
@@ -180,7 +180,7 @@ mcp__nanobanana__generate_image(
 mcp__nanobanana__generate_image(
     prompt="Visualize current 5-day weather forecast for Seattle",
     use_grounding=True,  # NEW: Retrieves live data from Google
-    model="gemini-3-pro-image-preview",  # Required
+    model="gemini-3-pro-image",  # Required
     aspect_ratio="16:9"
 )
 ```
@@ -229,13 +229,13 @@ mcp__nanobanana__generate_image(
 # 1. Test with Flash (fast, cheap)
 draft = mcp__nanobanana__generate_image(
     prompt="Test product layout...",
-    model="gemini-2.5-flash-image-preview"
+    model="gemini-2.5-flash-image"
 )
 
 # 2. Final with 3 Pro (quality, production)
 final = mcp__nanobanana__generate_image(
     prompt="Same layout with refined details...",
-    model="gemini-3-pro-image-preview"  # Or just use default
+    model="gemini-3-pro-image"  # Or just use default
 )
 ```
 

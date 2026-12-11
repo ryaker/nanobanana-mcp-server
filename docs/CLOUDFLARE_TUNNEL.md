@@ -372,10 +372,25 @@ Instead of storing `GEMINI_API_KEY` in a plist or `.env`, consider:
 
 ## Architecture Notes
 
-The `asgi.py` entrypoint wraps the FastMCP server in a Starlette app that adds a `/health`
-endpoint used by monitoring and Cloudflare health checks. The `/mcp` path handles all
-MCP protocol traffic (SSE, streaming HTTP).
+The `asgi.py` entrypoint wraps the FastMCP Streamable HTTP server in a Starlette app exposing:
+- `/mcp` — Stateless Streamable HTTP MCP endpoint (`stateless_http=True`, compatible with Claude.ai Custom Connectors, Claude iOS, Claude Desktop, and Claude Code)
+- `/health` — Monitoring & Cloudflare Tunnel health probe
+- `/ul` — Optional multipart upload endpoint (protected by `UPLOAD_TOKEN` if configured)
+- `/dl/{asset_id}` — Full-resolution image and SVG download endpoint (protected by `DOWNLOAD_TOKEN` if configured)
 
-When clients connect, FastMCP manages the MCP session lifecycle. The `--reload` flag on
-uvicorn watches the `nanobanana_mcp_server/` directory for code changes and restarts
-automatically — useful during development.
+### Using with a Cloudflare Worker OAuth Gateway + Cloudflare Access
+
+If you front your tunnel with a Cloudflare Worker acting as your OAuth 2.1 Authorization Server (handling DCR, PKCE, and bearer token issuance) that proxies authenticated requests through Cloudflare Access (`CF-Access-Client-Id` / `CF-Access-Client-Secret`) down the tunnel to your Mac:
+
+```
+MCP Client (Claude) → mcp.yourdomain.com (Worker: OAuth + DCR) → kms.yourdomain.com (CF Access) → cloudflared → localhost:9000
+```
+
+Recommended `.env` settings on your Mac origin:
+- `ONECLI_ENABLED=true` and `ONECLI_GATEWAY_URL=http://127.0.0.1:10255` (routes Gemini API calls through your local `onecli` gateway so the real `GEMINI_API_KEY` stays in OneCLI's vault; optional `ONECLI_AGENT_TOKEN` and `ONECLI_CA_CERT`)
+- `MCP_AUTH_MODE=none` (the Worker already validates OAuth tokens and strips `Authorization` before proxying)
+- `FASTMCP_STATELESS_HTTP=true`
+- `FASTMCP_HOST_ORIGIN_PROTECTION=false` (or explicitly list `FASTMCP_ALLOWED_HOSTS` / `FASTMCP_ALLOWED_ORIGINS`)
+- `PUBLIC_BASE_URL=https://kms.yourdomain.com` (or your Worker URL if `/dl/` is also proxied)
+
+When clients connect, FastMCP handles stateless Streamable HTTP requests across restarts without requiring sticky sessions.

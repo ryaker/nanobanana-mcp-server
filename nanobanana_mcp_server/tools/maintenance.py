@@ -11,7 +11,10 @@ Provides tools for:
 from typing import Annotated, Optional
 from pydantic import Field
 from fastmcp import FastMCP, Context
-from fastmcp.tools.tool import ToolResult
+try:
+    from fastmcp.tools import ToolResult
+except ImportError:  # older fastmcp releases
+    from fastmcp.tools.tool import ToolResult
 from mcp.types import TextContent
 from ..core.exceptions import ValidationError
 import logging
@@ -160,7 +163,7 @@ def _format_expired_cleanup_summary(result: dict, dry_run: bool) -> str:
         if len(result["errors"]) > 3:
             summary_lines.append(f"   • ... and {len(result['errors']) - 3} more")
 
-    return "\\n".join(summary_lines)
+    return "\n".join(summary_lines)
 
 
 def _format_local_cleanup_summary(result: dict, dry_run: bool) -> str:
@@ -179,7 +182,7 @@ def _format_local_cleanup_summary(result: dict, dry_run: bool) -> str:
     if result.get("errors"):
         summary_lines.append(f"❌ Errors: {len(result['errors'])}")
 
-    return "\\n".join(summary_lines)
+    return "\n".join(summary_lines)
 
 
 def _format_quota_summary(result: dict) -> str:
@@ -205,7 +208,7 @@ def _format_quota_summary(result: dict) -> str:
             "ℹ️ **INFO**: Storage usage is moderate. Monitor for future cleanup needs."
         )
 
-    return "\\n".join(summary_lines)
+    return "\n".join(summary_lines)
 
 
 def _format_database_hygiene_summary(result: dict, dry_run: bool) -> str:
@@ -224,7 +227,7 @@ def _format_database_hygiene_summary(result: dict, dry_run: bool) -> str:
     if result.get("warnings"):
         summary_lines.append(f"⚠️ Warnings: {len(result['warnings'])}")
 
-    return "\\n".join(summary_lines)
+    return "\n".join(summary_lines)
 
 
 def _format_full_cleanup_summary(result: dict, dry_run: bool) -> str:
@@ -257,7 +260,7 @@ def _format_full_cleanup_summary(result: dict, dry_run: bool) -> str:
     summary_lines.append("")
     summary_lines.append("✅ Full maintenance cycle completed")
 
-    return "\\n".join(summary_lines)
+    return "\n".join(summary_lines)
 
 
 def _get_maintenance_service():
