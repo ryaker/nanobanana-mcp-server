@@ -12,7 +12,6 @@ for better searchability and organization.
 """
 
 import os
-import base64
 import logging
 from typing import Optional, List, Dict, Any
 from pathlib import Path
@@ -61,19 +60,20 @@ class AssetCatalogService:
         """
         self.logger = logging.getLogger(__name__)
 
-        # API URLs
-        self.api_url = api_url or os.environ.get(
-            "ASSET_INTELLIGENCE_API_URL",
-            self.DEFAULT_API_URL
+        # API URLs — only enabled when explicitly configured via env or constructor
+        configured_url = (
+            api_url
+            or os.environ.get("ASSET_CATALOG_URL", "").strip()
+            or os.environ.get("ASSET_INTELLIGENCE_API_URL", "").strip()
         )
+        self.api_url = configured_url or self.DEFAULT_API_URL
         self.check_url = self.api_url.replace("/api/catalog", "/api/check")
 
-        # Check if httpx is available
-        if not HTTPX_AVAILABLE:
-            self.logger.warning(
-                "httpx not installed - asset cataloging disabled. "
-                "Install with: pip install httpx"
-            )
+        if not HTTPX_AVAILABLE or not configured_url:
+            if not HTTPX_AVAILABLE:
+                self.logger.debug("httpx not installed - asset cataloging disabled")
+            else:
+                self.logger.debug("ASSET_CATALOG_URL not set - asset cataloging disabled")
             self.enabled = False
         else:
             self.enabled = enabled
@@ -249,7 +249,7 @@ Important for subject detection:
             mime_type = mime_types.get(suffix, "image/png")
 
             response = self._genai_client.models.generate_content(
-                model="gemini-2.0-flash-exp",
+                model="gemini-2.5-flash",
                 contents=[
                     types.Part.from_bytes(data=image_data, mime_type=mime_type),
                     analysis_prompt
@@ -350,9 +350,11 @@ Important for subject detection:
             if generation_model:
                 tags = tags or []
                 tags.append('gemini')  # All nanobanana images are from Gemini
-                tags.append(generation_model)  # e.g., 'gemini-3-pro-image-preview'
+                tags.append(generation_model)  # e.g., 'gemini-3-pro-image'
                 # Add simplified model tag
-                if 'gemini-3-pro' in generation_model:
+                if "nano-banana-3" in generation_model:
+                    tags.append("nano-banana-3")
+                elif 'gemini-3-pro' in generation_model:
                     tags.append('gemini-3-pro')
                 elif 'gemini-3.1-flash' in generation_model:
                     tags.append('gemini-3.1-flash')

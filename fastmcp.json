@@ -17,15 +17,20 @@
   },
   "server": {
     "name": "nanobanana-mcp-server",
-    "version": "0.1.0",
-    "description": "AI-powered image generation using Gemini 2.5 Flash Image",
+    "version": "0.3.0",
+    "description": "Remote-ready MCP server (Streamable HTTP) for Gemini Nano Banana 3 image generation, editing, layer decomposition, and SVG layering",
     "entrypoint": "nanobanana_mcp_server.server:create_app",
     "dependencies": [
-      "fastmcp>=2.11.0",
-      "google-genai>=0.3.0",
+      "fastmcp>=4.0.0",
+      "google-genai>=3.8.0",
       "pillow>=10.4.0",
       "python-dotenv>=1.0.1",
-      "pydantic>=2.0.0"
+      "pydantic>=2.0.0",
+      "httpx>=0.27.0",
+      "pyyaml>=6.0",
+      "starlette>=0.40.0",
+      "uvicorn>=0.30.0",
+      "python-multipart>=0.0.9"
     ],
     "dev_dependencies": [
       "ruff>=0.1.0",
@@ -36,30 +41,31 @@
     "environment": {
       "GEMINI_API_KEY": {
         "required": true,
-        "description": "Google Gemini API key for image generation"
+        "description": "Google Gemini API key for Nano Banana 3 image generation and editing"
       },
-      "GOOGLE_API_KEY": {
+      "GEMINI_IMAGE_MODEL": {
         "required": false,
-        "description": "Alternative name for Gemini API key"
-      },
-      "LOG_LEVEL": {
-        "required": false,
-        "default": "INFO",
-        "description": "Logging level (DEBUG, INFO, WARNING, ERROR)"
-      },
-      "LOG_FORMAT": {
-        "required": false,
-        "default": "standard",
-        "description": "Log format (standard, json, detailed)"
+        "default": "gemini-nano-banana-3",
+        "description": "Default Gemini image model"
       },
       "FASTMCP_TRANSPORT": {
         "required": false,
-        "default": "stdio",
-        "description": "Transport protocol (stdio, http)"
+        "default": "http",
+        "description": "Transport protocol (stdio, http, streamable-http)"
+      },
+      "FASTMCP_STATELESS_HTTP": {
+        "required": false,
+        "default": "true",
+        "description": "Enable stateless Streamable HTTP mode"
+      },
+      "MCP_AUTH_MODE": {
+        "required": false,
+        "default": "none",
+        "description": "Origin auth mode (none when behind Cloudflare OAuth/Access, or bearer)"
       },
       "FASTMCP_HOST": {
         "required": false,
-        "default": "127.0.0.1",
+        "default": "0.0.0.0",
         "description": "Host for HTTP transport"
       },
       "FASTMCP_PORT": {

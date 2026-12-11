@@ -43,9 +43,9 @@ Quick reference — see `ai-image-model-selector.md` for full decision logic:
 
 | Goal | Model |
 |------|-------|
-| Default (most tasks) | `gemini-3.1-flash-image-preview` (Nano Banana 2) |
+| Default (most tasks) | `gemini-3.1-flash-image` (Nano Banana 2) |
 | **Object / product / brand consistency** | Nano Banana 2 + up to 10 object refs |
-| **Character / person consistency** | `gemini-3-pro-image-preview` (Nano Banana Pro) + up to 5 char refs |
+| **Character / person consistency** | `gemini-3-pro-image` (Nano Banana Pro) + up to 5 char refs |
 | Max lighting/texture fidelity | Nano Banana Pro |
 | Budget / fast drafts | `gemini-2.5-flash-image` |
 
@@ -56,7 +56,7 @@ Quick reference — see `ai-image-model-selector.md` for full decision logic:
 ```python
 mcp__nanobanana__generate_image(
     prompt="Detailed description of what you want",
-    model="gemini-3.1-flash-image-preview",  # optional, this is the default
+    model="gemini-3.1-flash-image",  # optional, this is the default
     aspect_ratio="16:9",  # see aspect ratios below
     resolution="2K",       # "2K" (default) or "4K"
 )
@@ -94,7 +94,7 @@ Always explicitly label references in your prompt: *"this shoe"*, *"this charact
 mcp__nanobanana__generate_image(
     input_image_path_1="/path/to/reference.png",  # absolute path on server
     prompt="PRESERVE EXACTLY: [specific features to keep]. NEW: [what to change/add]",
-    model="gemini-3.1-flash-image-preview",
+    model="gemini-3.1-flash-image",
     aspect_ratio="1:1",
 )
 ```
@@ -120,13 +120,13 @@ mcp__nanobanana__generate_image(
 
 **Google Search Grounding** (Nano Banana 2 only — NOT supported on Pro):
 
-> ⚠️ **Active regression (March 3, 2026+)**: Grounding returning no data. [Issue reported](https://discuss.ai.google.dev/t/regression-image-search-grounding-returns-no-data-since-3-mar-2026-worked-on-2-mar-2026-gemini-3-1-flash-image-preview/128462). Test before using in production.
+> ⚠️ **Active regression (March 3, 2026+)**: Grounding returning no data. [Issue reported](https://discuss.ai.google.dev/t/regression-image-search-grounding-returns-no-data-since-3-mar-2026-worked-on-2-mar-2026-gemini-3.1-flash-image/128462). Test before using in production.
 
 ```python
 mcp__nanobanana__generate_image(
     prompt="Infographic showing current renewable energy stats worldwide",
     use_grounding=True,
-    # model defaults to NB2 — do not add model="gemini-3-pro-image-preview"
+    # model defaults to NB2 — do not add model="gemini-3-pro-image"
 )
 ```
 
@@ -144,7 +144,7 @@ mcp__nanobanana__generate_image(
 mcp__nanobanana__generate_image(prompt="...", resolution="4K")
 
 # Pro: $0.240/image — use for final print production
-mcp__nanobanana__generate_image(prompt="...", model="gemini-3-pro-image-preview", resolution="4K")
+mcp__nanobanana__generate_image(prompt="...", model="gemini-3-pro-image", resolution="4K")
 ```
 
 **0.5K draft tier** (Nano Banana 2 only — $0.045, fastest preview):

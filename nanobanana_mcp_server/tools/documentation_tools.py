@@ -4,7 +4,10 @@ Exposes usage guide, examples, workflows, and best practices through MCP interfa
 """
 
 from fastmcp import FastMCP, Context
-from fastmcp.tools.tool import ToolResult
+try:
+    from fastmcp.tools import ToolResult
+except ImportError:  # older fastmcp releases
+    from fastmcp.tools.tool import ToolResult
 from mcp.types import TextContent
 from typing import Literal, Optional
 import logging
@@ -241,7 +244,7 @@ Professional text rendering with full control over typography.
 ## Setup
 
 ### Requirements
-- **Model:** Must use `gemini-3-pro-image-preview` (Gemini 2.5 Flash doesn't support grounding)
+- **Model:** Must use `gemini-3-pro-image` (Gemini 2.5 Flash doesn't support grounding)
 - **Parameter:** Set `use_grounding=True`
 - **Output:** Always returns text + image (cannot suppress text)
 
@@ -250,7 +253,7 @@ Professional text rendering with full control over typography.
 result = mcp__nanobanana__generate_image(
     prompt="Your data visualization request...",
     use_grounding=True,
-    model="gemini-3-pro-image-preview",
+    model="gemini-3-pro-image",
     aspect_ratio="16:9"  # Optional
 )
 ```
@@ -276,7 +279,7 @@ weather = mcp__nanobanana__generate_image(
 
     9:16 vertical mobile format\"\"\",
     use_grounding=True,
-    model="gemini-3-pro-image-preview",
+    model="gemini-3-pro-image",
     aspect_ratio="9:16"
 )
 ```
@@ -307,7 +310,7 @@ stocks = mcp__nanobanana__generate_image(
 
     16:9 landscape dashboard format\"\"\",
     use_grounding=True,
-    model="gemini-3-pro-image-preview",
+    model="gemini-3-pro-image",
     aspect_ratio="16:9",
     resolution="2K"
 )
@@ -332,7 +335,7 @@ sports = mcp__nanobanana__generate_image(
 
     Social media post format, Instagram 4:5 portrait\"\"\",
     use_grounding=True,
-    model="gemini-3-pro-image-preview",
+    model="gemini-3-pro-image",
     aspect_ratio="4:5"
 )
 ```
@@ -363,7 +366,7 @@ currency = mcp__nanobanana__generate_image(
 
     Square format for social media\"\"\",
     use_grounding=True,
-    model="gemini-3-pro-image-preview",
+    model="gemini-3-pro-image",
     aspect_ratio="1:1"
 )
 ```
@@ -388,7 +391,7 @@ news = mcp__nanobanana__generate_image(
 
     21:9 ultra-wide banner format\"\"\",
     use_grounding=True,
-    model="gemini-3-pro-image-preview",
+    model="gemini-3-pro-image",
     aspect_ratio="21:9"
 )
 ```
@@ -1560,7 +1563,7 @@ base_character = mcp__nanobanana__generate_image(
     This will be reused - maximum detail and clarity\"\"\",
     aspect_ratio="1:1",
     resolution="2K",
-    model="gemini-3-pro-image-preview"  # Best consistency
+    model="gemini-3-pro-image"  # Best consistency
 )
 ```
 
@@ -1587,7 +1590,7 @@ office_scene = mcp__nanobanana__generate_image(
     Natural office lighting
     16:9 landscape format for LinkedIn\"\"\",
     aspect_ratio="16:9",
-    model="gemini-3-pro-image-preview"
+    model="gemini-3-pro-image"
 )
 ```
 
@@ -1612,7 +1615,7 @@ weekend_scene = mcp__nanobanana__generate_image(
     Natural lighting, warm atmosphere
     Square 1:1 format for Instagram\"\"\",
     aspect_ratio="1:1",
-    model="gemini-3-pro-image-preview"
+    model="gemini-3-pro-image"
 )
 ```
 
@@ -1636,7 +1639,7 @@ outdoor_scene = mcp__nanobanana__generate_image(
     Outdoor photography style
     9:16 vertical for Stories\"\"\",
     aspect_ratio="9:16",
-    model="gemini-3-pro-image-preview"
+    model="gemini-3-pro-image"
 )
 ```
 
@@ -1676,7 +1679,7 @@ weather_forecast = mcp__nanobanana__generate_image(
 
     9:16 vertical mobile format\"\"\",
     use_grounding=True,
-    model="gemini-3-pro-image-preview",
+    model="gemini-3-pro-image",
     aspect_ratio="9:16"
 )
 ```
@@ -1709,7 +1712,7 @@ stock_dashboard = mcp__nanobanana__generate_image(
 
     16:9 landscape dashboard\"\"\",
     use_grounding=True,
-    model="gemini-3-pro-image-preview",
+    model="gemini-3-pro-image",
     aspect_ratio="16:9",
     resolution="2K"
 )
@@ -1736,7 +1739,7 @@ sports_scores = mcp__nanobanana__generate_image(
 
     Square 1:1 format for social media\"\"\",
     use_grounding=True,
-    model="gemini-3-pro-image-preview",
+    model="gemini-3-pro-image",
     aspect_ratio="1:1"
 )
 ```
@@ -1762,7 +1765,7 @@ tech_news = mcp__nanobanana__generate_image(
 
     21:9 ultra-wide banner\"\"\",
     use_grounding=True,
-    model="gemini-3-pro-image-preview",
+    model="gemini-3-pro-image",
     aspect_ratio="21:9"
 )
 ```
@@ -1794,7 +1797,7 @@ crypto_dashboard = mcp__nanobanana__generate_image(
 
     4:5 portrait for Instagram\"\"\",
     use_grounding=True,
-    model="gemini-3-pro-image-preview",
+    model="gemini-3-pro-image",
     aspect_ratio="4:5"
 )
 ```
@@ -1827,7 +1830,7 @@ currency_rates = mcp__nanobanana__generate_image(
 
     Square 1:1 format\"\"\",
     use_grounding=True,
-    model="gemini-3-pro-image-preview",
+    model="gemini-3-pro-image",
     aspect_ratio="1:1"
 )
 ```
@@ -1836,7 +1839,7 @@ currency_rates = mcp__nanobanana__generate_image(
 
 ⚠️ **All grounding examples require:**
 - `use_grounding=True`
-- `model="gemini-3-pro-image-preview"` (2.5 Flash doesn't support grounding)
+- `model="gemini-3-pro-image"` (2.5 Flash doesn't support grounding)
 - Returns both text + image (cannot suppress text output)
 - Adds ~2-3 seconds to generation time
 - Model searches Google before generating
@@ -1861,7 +1864,7 @@ magazine_cover = mcp__nanobanana__generate_image(
     Maximum quality for professional printing\"\"\",
     aspect_ratio="2:3",
     resolution="4K",  # High-res for print
-    model="gemini-3-pro-image-preview"
+    model="gemini-3-pro-image"
 )
 ```
 
@@ -1882,7 +1885,7 @@ trade_show_poster = mcp__nanobanana__generate_image(
     3:2 landscape format, 4K resolution\"\"\",
     aspect_ratio="3:2",
     resolution="4K",
-    model="gemini-3-pro-image-preview"
+    model="gemini-3-pro-image"
 )
 ```
 
@@ -1907,7 +1910,7 @@ art_print = mcp__nanobanana__generate_image(
     4K resolution for large print\"\"\",
     aspect_ratio="3:2",
     resolution="4K",
-    model="gemini-3-pro-image-preview"
+    model="gemini-3-pro-image"
 )
 ```
 
@@ -1928,7 +1931,7 @@ catalog_page = mcp__nanobanana__generate_image(
     4:3 format, 4K resolution\"\"\",
     aspect_ratio="4:3",
     resolution="4K",
-    model="gemini-3-pro-image-preview"
+    model="gemini-3-pro-image"
 )
 ```
 
@@ -1952,7 +1955,7 @@ billboard = mcp__nanobanana__generate_image(
     21:9 ultra-wide, 4K resolution\"\"\",
     aspect_ratio="21:9",
     resolution="4K",
-    model="gemini-3-pro-image-preview"
+    model="gemini-3-pro-image"
 )
 ```
 
@@ -2094,7 +2097,7 @@ final = mcp__nanobanana__generate_image(
 mcp__nanobanana__generate_image(
     prompt="Current weather forecast for next 5 days in Seattle...",
     use_grounding=True,
-    model="gemini-3-pro-image-preview",
+    model="gemini-3-pro-image",
     aspect_ratio="16:9"
 )
 ```
@@ -2890,7 +2893,7 @@ good_variation = mcp__nanobanana__generate_image(
     - Setting to modern office
     - Outfit to business suit
     \"\"\",
-    model="gemini-3-pro-image-preview"  # 95%+ consistency
+    model="gemini-3-pro-image"  # 95%+ consistency
 )
 ```
 
@@ -2962,7 +2965,7 @@ good_hands = mcp__nanobanana__generate_image(
     Reference: Star Trek Vulcan salute 🖖
     Ensure anatomically correct, all 5 fingers clearly visible
     \"\"\",
-    model="gemini-3-pro-image-preview"  # REQUIRED for complex hands
+    model="gemini-3-pro-image"  # REQUIRED for complex hands
 )
 ```
 
@@ -3167,7 +3170,7 @@ Systematic troubleshooting leads to quick problem resolution.
 ```python
 production_work = mcp__nanobanana__generate_image(
     prompt="Professional corporate headshot for executive team page...",
-    model="gemini-3-pro-image-preview",  # Or omit (it's the default)
+    model="gemini-3-pro-image",  # Or omit (it's the default)
     aspect_ratio="2:3",
     resolution="2K"  # or "4K" for print
 )
@@ -3202,7 +3205,7 @@ draft = mcp__nanobanana__generate_image(
 # Review draft, refine prompt, then final with 3 Pro
 final = mcp__nanobanana__generate_image(
     prompt="[refined prompt]...",
-    model="gemini-3-pro-image-preview",  # Or omit (default)
+    model="gemini-3-pro-image",  # Or omit (default)
     aspect_ratio="1:1",
     resolution="2K"
 )
@@ -3320,7 +3323,7 @@ Yes, but carefully:
 ## Default Model Note
 
 **Current default: Gemini 3 Pro Image**
-- Version 0.1.5+ defaults to `gemini-3-pro-image-preview`
+- Version 0.1.5+ defaults to `gemini-3-pro-image`
 - You get high quality automatically
 - Override to Flash when you want speed/cost savings
 
@@ -3379,7 +3382,7 @@ for i in range(5):
 # Final render with best prompt (3 Pro)
 final = mcp__nanobanana__generate_image(
     prompt="[winning prompt from iteration]...",
-    model="gemini-3-pro-image-preview",  # Quality final
+    model="gemini-3-pro-image",  # Quality final
     resolution="2K"
 )
 ```
@@ -3828,7 +3831,7 @@ Google Search grounding enables your images to incorporate **real-time data** fr
 ## Prerequisites
 
 **Model Requirement:** ONLY Gemini 3 Pro Image supports grounding
-- ✅ `model="gemini-3-pro-image-preview"` (required)
+- ✅ `model="gemini-3-pro-image"` (required)
 - ❌ `model="gemini-2.5-flash-image"` (not supported)
 
 **Parameter:** Set `use_grounding=True` to enable
@@ -3857,7 +3860,7 @@ Google Search grounding enables your images to incorporate **real-time data** fr
 mcp__nanobanana__generate_image(
     prompt="Your prompt requesting real-time data...",
     use_grounding=True,  # Enable grounding
-    model="gemini-3-pro-image-preview",  # Required - only Gemini 3 Pro supports this
+    model="gemini-3-pro-image",  # Required - only Gemini 3 Pro supports this
     aspect_ratio="16:9"  # Optional - any supported ratio
 )
 ```
@@ -3882,7 +3885,7 @@ mcp__nanobanana__generate_image(
              Add a visual clothing recommendation for each day.
              Use a clean, professional design with blue gradient background.''',
     use_grounding=True,
-    model="gemini-3-pro-image-preview",
+    model="gemini-3-pro-image",
     aspect_ratio="16:9"
 )
 ```
@@ -3913,7 +3916,7 @@ mcp__nanobanana__generate_image(
 
              Modern, professional finance infographic style with dark background.''',
     use_grounding=True,
-    model="gemini-3-pro-image-preview",
+    model="gemini-3-pro-image",
     aspect_ratio="16:9"
 )
 ```
@@ -3936,7 +3939,7 @@ mcp__nanobanana__generate_image(
 
              Sports graphics style with Lakers purple and gold colors.''',
     use_grounding=True,
-    model="gemini-3-pro-image-preview",
+    model="gemini-3-pro-image",
     aspect_ratio="16:9"
 )
 ```
@@ -3960,7 +3963,7 @@ mcp__nanobanana__generate_image(
 
              Modern tech infographic style with gradient background.''',
     use_grounding=True,
-    model="gemini-3-pro-image-preview",
+    model="gemini-3-pro-image",
     aspect_ratio="21:9"
 )
 ```
@@ -3986,7 +3989,7 @@ mcp__nanobanana__generate_image(
 
              Clean financial infographic with world map background.''',
     use_grounding=True,
-    model="gemini-3-pro-image-preview",
+    model="gemini-3-pro-image",
     aspect_ratio="16:9"
 )
 ```
@@ -4009,7 +4012,7 @@ mcp__nanobanana__generate_image(
 
              Beautiful space-themed design with stars and dark blue gradient.''',
     use_grounding=True,
-    model="gemini-3-pro-image-preview",
+    model="gemini-3-pro-image",
     aspect_ratio="1:1"
 )
 ```
@@ -4095,7 +4098,7 @@ mcp__nanobanana__generate_image(
 ### Problem: "Grounding not working"
 
 **Check:**
-1. ✅ Using `model="gemini-3-pro-image-preview"`?
+1. ✅ Using `model="gemini-3-pro-image"`?
 2. ✅ Set `use_grounding=True`?
 3. ✅ Prompt includes data request?
 
@@ -4169,7 +4172,7 @@ mcp__nanobanana__generate_image(
 
              Corporate professional style with blue gradient.''',
     use_grounding=True,
-    model="gemini-3-pro-image-preview",
+    model="gemini-3-pro-image",
     aspect_ratio="16:9"
 )
 ```
@@ -4186,7 +4189,7 @@ mcp__nanobanana__generate_image(
 
              Modern vibrant design for social media.''',
     use_grounding=True,
-    model="gemini-3-pro-image-preview",
+    model="gemini-3-pro-image",
     aspect_ratio="9:16"
 )
 ```
@@ -4203,7 +4206,7 @@ mcp__nanobanana__generate_image(
 
              Bright, friendly social media style.''',
     use_grounding=True,
-    model="gemini-3-pro-image-preview",
+    model="gemini-3-pro-image",
     aspect_ratio="1:1"
 )
 ```
@@ -4224,7 +4227,7 @@ mcp__nanobanana__generate_image(
 
              Professional corporate dashboard aesthetic, clean layout.''',
     use_grounding=True,
-    model="gemini-3-pro-image-preview",
+    model="gemini-3-pro-image",
     aspect_ratio="21:9"
 )
 ```
@@ -4240,7 +4243,7 @@ mcp__nanobanana__generate_image(
              Show percentage changes and visual trend arrows.
              Modern crypto aesthetic with gradient background.''',
     use_grounding=True,
-    model="gemini-3-pro-image-preview",
+    model="gemini-3-pro-image",
     aspect_ratio="16:9"
 )
 ```
@@ -4257,7 +4260,7 @@ mcp__nanobanana__generate_image(
 
              Professional financial chart style.''',
     use_grounding=True,
-    model="gemini-3-pro-image-preview",
+    model="gemini-3-pro-image",
     aspect_ratio="16:9"
 )
 ```
@@ -4304,7 +4307,7 @@ mcp__nanobanana__generate_image(
 mcp__nanobanana__generate_image(
     prompt="Your data visualization request...",
     use_grounding=True,
-    model="gemini-3-pro-image-preview",
+    model="gemini-3-pro-image",
     aspect_ratio="16:9"
 )
 ```

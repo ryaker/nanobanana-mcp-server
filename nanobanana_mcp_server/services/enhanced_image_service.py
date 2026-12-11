@@ -1,39 +1,42 @@
 """
-Enhanced Image Service following workflows.md patterns.
+Enhanced Image Service supporting Gemini Nano Banana 3 (gemini-nano-banana-3)
+and backward-compatible Gemini image models.
 
-Implements the complete workflow sequences:
-1. Generation: M->G->FS->F->D (save full-res, create thumbnail, upload to Files API, track in DB)
-2. Editing: M->F->G->FS->F->D (get file, edit, save, upload new, track with parent_file_id)
+Supports:
+- Standard & transparent RGBA generation (background="auto|opaque|transparent")
+- Brand color & style guidance
+- Natural-language, hard-mask (BASE_IMAGE + MASK), and stateful multi-turn (previous_interaction_id) editing
+- Layer decomposition (background plate + transparent RGBA foreground layers)
+- Layered SVG generation (task="SVG_LAYERING") with live <text> and <g> layers
+- Object segmentation & cutouts onto transparent backgrounds
+- Direct upscaling up to 8K (task="UPSCALE")
+- Promptable dense visual perception (metric depth, 3D normals, dense instance segmentation)
 """
 
-from typing import List, Optional, Tuple, Dict, Any
-from fastmcp.utilities.types import Image as MCPImage
-from .gemini_client import GeminiClient
-from .files_api_service import FilesAPIService
-from .image_database_service import ImageDatabaseService
-from ..utils.image_utils import create_thumbnail, validate_image_format
-from ..config.settings import GeminiConfig
-from ..config.constants import THUMBNAIL_SIZE, TEMP_FILE_SUFFIX
-from PIL import Image as PILImage
-import os
-import logging
-import mimetypes
+from __future__ import annotations
+
 import base64
 from datetime import datetime
 import hashlib
 from io import BytesIO
+import logging
+import mimetypes
+import os
+from typing import Any, Dict, List, Optional, Tuple
+
+from fastmcp.utilities.types import Image as MCPImage
+from PIL import Image as PILImage
+
+from ..config.constants import MODEL_NANO_BANANA_3, TEMP_FILE_SUFFIX, THUMBNAIL_SIZE
+from ..config.settings import GeminiConfig
+from ..utils.image_utils import create_thumbnail, validate_image_format
+from .files_api_service import FilesAPIService
+from .gemini_client import ExtractedAsset, GeminiClient
+from .image_database_service import ImageDatabaseService
 
 
 class EnhancedImageService:
-    """
-    Enhanced image service implementing workflows.md patterns.
-
-    Coordinates between:
-    - Gemini API (G) for generation/editing
-    - Local filesystem (FS) for full-res storage + 256px thumbnails
-    - Files API (F) for cloud storage and sharing
-    - Database (D) for metadata tracking and relationships
-    """
+    """High-level image generation, editing, decomposition, vector, and perception service."""
 
     def __init__(
         self,
@@ -43,25 +46,160 @@ class EnhancedImageService:
         config: GeminiConfig,
         out_dir: Optional[str] = None,
     ):
-        """
-        Initialize enhanced image service.
-
-        Args:
-            gemini_client: Gemini API client
-            files_api_service: Files API service
-            db_service: Database service
-            config: Gemini configuration
-            out_dir: Output directory for images (defaults to OUT_DIR env var)
-        """
         self.gemini_client = gemini_client
         self.files_api = files_api_service
         self.db_service = db_service
         self.config = config
         self.out_dir = out_dir or "output"
         self.logger = logging.getLogger(__name__)
-
-        # Ensure output directory exists
         os.makedirs(self.out_dir, exist_ok=True)
+
+    # ------------------------------------------------------------------
+    # Unified asset persistence & preview creation
+    # ------------------------------------------------------------------
+
+    def _detect_image_format(self, image_bytes: bytes, mime_hint: Optional[str] = None) -> str:
+        """Detect actual format ('png', 'jpeg', 'webp', 'svg')."""
+        if mime_hint and "svg" in mime_hint.lower():
+            return "svg"
+        stripped = image_bytes.lstrip()[:200]
+        if stripped.startswith(b"<svg") or b"<svg" in stripped:
+            return "svg"
+        try:
+            with PILImage.open(BytesIO(image_bytes)) as img:
+                fmt = img.format.lower() if img.format else self.config.default_image_format
+                return "jpeg" if fmt == "jpg" else fmt
+        except Exception as e:
+            self.logger.warning(f"Failed to detect image format, using default: {e}")
+            return self.config.default_image_format
+
+    @staticmethod
+    def _sanitize_output_name(output_name: str, index: int) -> str:
+        safe_name = "".join(c if c.isalnum() or c in "-_" else "-" for c in output_name).strip("-_")
+        if not safe_name:
+            safe_name = "asset"
+        return f"{safe_name}_{index}" if index > 1 else safe_name
+
+    def _save_atomic(self, full_path: str, data: bytes) -> None:
+        os.makedirs(os.path.dirname(full_path), exist_ok=True)
+        temp_path = f"{full_path}{TEMP_FILE_SUFFIX}"
+        try:
+            with open(temp_path, "wb") as f:
+                f.write(data)
+            os.replace(temp_path, full_path)
+        except Exception as e:
+            if os.path.exists(temp_path):
+                os.unlink(temp_path)
+            raise ValueError(f"Failed to save asset: {e}") from e
+
+    def _save_and_record_asset(
+        self,
+        asset: ExtractedAsset,
+        *,
+        prefix: str,
+        index: int,
+        prompt: str,
+        operation_type: str,
+        model: str,
+        output_name: Optional[str] = None,
+        parent_file_id: Optional[str] = None,
+        interaction_id: Optional[str] = None,
+        extra_metadata: Optional[Dict[str, Any]] = None,
+        upload_to_files_api: bool = True,
+    ) -> Tuple[Optional[MCPImage], Dict[str, Any]]:
+        """Persist a raster image or SVG asset, generate thumbnail, optionally upload, and record in DB."""
+        actual_format = self._detect_image_format(asset.data, asset.mime_type)
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        digest = hashlib.md5(asset.data).hexdigest()[:8]
+
+        if output_name:
+            filename = self._sanitize_output_name(output_name, index)
+        else:
+            filename = f"{prefix}_{timestamp}_{index}_{digest}"
+
+        full_path = os.path.join(self.out_dir, f"{filename}.{actual_format}")
+        self._save_atomic(full_path, asset.data)
+
+        width = 0
+        height = 0
+        has_alpha = False
+        thumb_path = ""
+        thumbnail_image: Optional[MCPImage] = None
+
+        if actual_format == "svg":
+            mime_type = "image/svg+xml"
+        else:
+            mime_type = f"image/{actual_format}"
+            try:
+                with PILImage.open(BytesIO(asset.data)) as img:
+                    width, height = img.size
+                    has_alpha = img.mode in ("RGBA", "LA") or "transparency" in img.info
+            except Exception as e:
+                self.logger.warning(f"Fallback dimension read for {full_path}: {e}")
+                with PILImage.open(full_path) as img:
+                    width, height = img.size
+                    has_alpha = img.mode in ("RGBA", "LA")
+
+            thumb_path = os.path.join(self.out_dir, f"{filename}_thumb.jpeg")
+            create_thumbnail(full_path, thumb_path, size=THUMBNAIL_SIZE)
+            with open(thumb_path, "rb") as f:
+                thumbnail_image = MCPImage(data=f.read(), format="jpeg")
+
+        file_id: Optional[str] = None
+        file_uri: Optional[str] = None
+        if upload_to_files_api and actual_format != "svg":
+            try:
+                file_id, file_uri = self.files_api.upload_and_track(
+                    full_path, display_name=f"{operation_type}: {prompt[:30]}"
+                )
+            except Exception as e:
+                self.logger.warning(f"Failed to upload to Files API: {e}")
+
+        asset_id = self.db_service.generate_asset_id()
+        meta_payload: Dict[str, Any] = {
+            "type": operation_type,
+            "prompt": prompt,
+            "model": model,
+            "has_alpha": has_alpha,
+            "synthid_watermark": actual_format != "svg",
+            "c2pa_credentials": model == MODEL_NANO_BANANA_3 and actual_format != "svg",
+            **(extra_metadata or {}),
+        }
+
+        record_id = self.db_service.upsert_image(
+            path=full_path,
+            thumb_path=thumb_path,
+            mime_type=mime_type,
+            width=width,
+            height=height,
+            size_bytes=len(asset.data),
+            file_id=file_id,
+            file_uri=file_uri,
+            parent_file_id=parent_file_id,
+            metadata=meta_payload,
+            asset_id=asset_id,
+            interaction_id=interaction_id,
+        )
+
+        metadata = {
+            **meta_payload,
+            "asset_id": asset_id,
+            "database_id": record_id,
+            "filename": os.path.basename(full_path),
+            "full_path": full_path,
+            "thumb_path": thumb_path or None,
+            "mime_type": mime_type,
+            "width": width,
+            "height": height,
+            "size_bytes": len(asset.data),
+            "interaction_id": interaction_id,
+            "files_api": {"name": file_id, "uri": file_uri} if file_id else None,
+        }
+        return thumbnail_image, metadata
+
+    # ------------------------------------------------------------------
+    # Core generation
+    # ------------------------------------------------------------------
 
     def generate_images(
         self,
@@ -73,198 +211,314 @@ class EnhancedImageService:
         reference_file_ids: Optional[List[str]] = None,
         aspect_ratio: Optional[str] = None,
         resolution: Optional[str] = None,
+        background: Optional[str] = None,
+        brand_colors: Optional[List[str]] = None,
         use_grounding: bool = False,
         model: Optional[str] = None,
         thinking_level: Optional[str] = None,
         output_name: Optional[str] = None,
     ) -> Tuple[List[MCPImage], List[Dict[str, Any]]]:
-        """
-        Generate images following the complete workflow from workflows.md.
+        """Generate images using Gemini Nano Banana 3 (default) or legacy Gemini image models."""
+        resolved_model = model or self.config.model_name
+        self.logger.info(
+            f"Starting image generation: model={resolved_model}, n={n}, prompt='{prompt[:50]}...'"
+        )
 
-        Implements sequence:
-        1. M->>G: generateContent([text prompt])
-        2. G-->>M: inline image bytes (base64)
-        3. M->>FS: save full-res image
-        4. M->>FS: create 256px thumbnail (JPEG)
-        5. M->>F: files.upload(full-res path)
-        6. F-->>M: { name:file_id, uri:file_uri }
-        7. M->>D: upsert {path, thumb_path, mime, w,h, file_id, file_uri, expires_at}
-        8. M-->>L: { path, thumb_data_url, mime, w,h, files_api:{name,uri} }
+        contents: List[Any] = []
+        if system_instruction:
+            contents.append(system_instruction)
 
-        Args:
-            prompt: Main generation prompt
-            n: Number of images to generate
-            negative_prompt: Optional negative prompt
-            system_instruction: Optional system instruction
-            input_images: List of (base64, mime_type) tuples for input images from local paths
-            reference_file_ids: List of Gemini Files API IDs for reference images (e.g., ["files/abc123"])
-            aspect_ratio: Optional aspect ratio (e.g., "1:1", "16:9")
-            resolution: Optional resolution ("2K" or "4K" - Gemini 3 Pro only)
-            use_grounding: Enable Google Search grounding (Gemini 3 Pro only)
-            model: Optional model override
-            output_name: Optional custom base name for output files (e.g., "character-linkedin-headshot")
+        full_prompt = prompt
+        if brand_colors:
+            full_prompt += f"\n\nBrand color palette (use exact HEX colors): {', '.join(brand_colors)}"
+        if negative_prompt:
+            full_prompt += f"\n\nConstraints (avoid): {negative_prompt}"
+        contents.append(full_prompt)
 
-        Returns:
-            Tuple of (thumbnail_images, metadata_list)
-        """
-        try:
-            self.logger.info(f"Starting image generation: n={n}, prompt='{prompt[:50]}...'")
+        if input_images:
+            images_b64, mime_types = zip(*input_images, strict=False)
+            image_parts = self.gemini_client.create_image_parts(
+                list(images_b64), list(mime_types)
+            )
+            contents = image_parts + contents
 
-            # Step 1: Build content list for Gemini API
-            contents = []
-            if system_instruction:
-                contents.append(system_instruction)
+        if reference_file_ids:
+            from google.genai import types as gx
 
-            # Add negative prompt constraints
-            full_prompt = prompt
-            if negative_prompt:
-                full_prompt += f"\n\nConstraints (avoid): {negative_prompt}"
-            contents.append(full_prompt)
-
-            # Add input images if provided (from local file paths)
-            if input_images:
-                images_b64, mime_types = zip(*input_images)
-                image_parts = self.gemini_client.create_image_parts(
-                    list(images_b64), list(mime_types)
-                )
-                contents = image_parts + contents
-
-            # Add reference images from Files API (by file_id)
-            if reference_file_ids:
-                from google.genai import types as gx
-                for file_id in reference_file_ids:
-                    try:
-                        # Get file metadata to get the URI
-                        file_meta = self.gemini_client.get_file_metadata(file_id)
-                        if hasattr(file_meta, 'uri') and file_meta.uri:
-                            # Create a Part from the file URI
-                            file_part = gx.Part.from_uri(file_uri=file_meta.uri, mime_type=file_meta.mime_type or "image/png")
-                            contents.insert(0, file_part)
-                            self.logger.debug(f"Added reference from Files API: {file_id}")
-                        else:
-                            self.logger.warning(f"File {file_id} has no URI, skipping")
-                    except Exception as e:
-                        self.logger.error(f"Failed to add reference file {file_id}: {e}")
-                        # Continue with other references rather than failing
-
-            # Generate all images
-            all_thumbnail_images = []
-            all_metadata = []
-
-            for i in range(n):
+            for file_id in reference_file_ids:
                 try:
-                    self.logger.debug(f"Generating image {i + 1}/{n}...")
-
-                    # Step 1-2: M->>G: generateContent -> G-->>M: inline image bytes
-                    response = self.gemini_client.generate_content(
-                        contents,
-                        aspect_ratio=aspect_ratio,
-                        resolution=resolution,
-                        use_grounding=use_grounding,
-                        model=model,
-                        thinking_level=thinking_level,
-                    )
-                    images = self.gemini_client.extract_images(response)
-
-                    for j, image_bytes in enumerate(images):
-                        # Process each generated image through the full workflow
-                        thumbnail_image, metadata = self._process_generated_image(
-                            image_bytes, i + 1, j + 1, prompt, negative_prompt, system_instruction,
-                            output_name=output_name,
+                    file_meta = self.gemini_client.get_file_metadata(file_id)
+                    if getattr(file_meta, "uri", None):
+                        file_part = gx.Part.from_uri(
+                            file_uri=file_meta.uri,
+                            mime_type=getattr(file_meta, "mime_type", None) or "image/png",
                         )
-
-                        all_thumbnail_images.append(thumbnail_image)
-                        all_metadata.append(metadata)
-
+                        contents.insert(0, file_part)
                 except Exception as e:
-                    self.logger.error(f"Failed to generate image {i + 1}: {e}")
-                    # Continue with other images rather than failing completely
-                    continue
+                    self.logger.error(f"Failed to add reference file {file_id}: {e}")
 
-            self.logger.info(f"Successfully generated {len(all_thumbnail_images)} images")
-            return all_thumbnail_images, all_metadata
+        all_thumbnails: List[MCPImage] = []
+        all_metadata: List[Dict[str, Any]] = []
 
-        except Exception as e:
-            self.logger.error(f"Image generation failed: {e}")
-            raise
+        for i in range(n):
+            try:
+                response = self.gemini_client.generate_content(
+                    contents,
+                    aspect_ratio=aspect_ratio,
+                    resolution=resolution,
+                    background=background,
+                    use_grounding=use_grounding,
+                    model=resolved_model,
+                    thinking_level=thinking_level,
+                )
+                assets = self.gemini_client.extract_outputs(response)
+                for j, asset in enumerate(assets):
+                    if asset.is_svg:
+                        continue
+                    idx = (i * max(len(assets), 1)) + j + 1
+                    thumb, meta = self._save_and_record_asset(
+                        asset,
+                        prefix="gen",
+                        index=idx,
+                        prompt=prompt,
+                        operation_type="generation",
+                        model=resolved_model,
+                        output_name=output_name,
+                        extra_metadata={
+                            "response_index": i + 1,
+                            "image_index": j + 1,
+                            "negative_prompt": negative_prompt,
+                            "system_instruction": system_instruction,
+                            "background": background,
+                            "aspect_ratio": aspect_ratio,
+                            "resolution": resolution,
+                        },
+                    )
+                    if thumb is not None:
+                        all_thumbnails.append(thumb)
+                    all_metadata.append(meta)
+            except Exception as e:
+                self.logger.error(f"Failed to generate image {i + 1}: {e}")
+                continue
 
+        return all_thumbnails, all_metadata
+
+    # ------------------------------------------------------------------
+    # Unified Editing (natural language, hard mask, multi-turn stateful)
+    # ------------------------------------------------------------------
+
+    def edit_image(
+        self,
+        instruction: str,
+        *,
+        base_image_bytes: Optional[bytes] = None,
+        base_mime_type: str = "image/png",
+        mask_image_bytes: Optional[bytes] = None,
+        mask_mime_type: str = "image/png",
+        previous_interaction_id: Optional[str] = None,
+        parent_file_id: Optional[str] = None,
+        aspect_ratio: Optional[str] = None,
+        resolution: Optional[str] = None,
+        background: Optional[str] = None,
+        thinking_level: Optional[str] = None,
+        use_grounding: bool = False,
+        model: Optional[str] = None,
+        output_name: Optional[str] = None,
+    ) -> Tuple[List[MCPImage], List[Dict[str, Any]]]:
+        """Edit an image via natural-language prompt, binary mask, or stateful interaction ID."""
+        resolved_model = model or self.config.model_name
+
+        # Stateful multi-turn editing via Interactions API
+        if previous_interaction_id:
+            input_images: List[Dict[str, Any]] = []
+            if base_image_bytes and mask_image_bytes:
+                input_images = [
+                    {
+                        "data": base_image_bytes,
+                        "mime_type": base_mime_type,
+                        "reference_type": "base_image",
+                    },
+                    {
+                        "data": mask_image_bytes,
+                        "mime_type": mask_mime_type,
+                        "reference_type": "mask",
+                    },
+                ]
+            elif base_image_bytes:
+                input_images = [{"data": base_image_bytes, "mime_type": base_mime_type}]
+
+            assets, new_interaction_id, _ = self.gemini_client.interact_image(
+                prompt=instruction,
+                input_images=input_images or None,
+                previous_interaction_id=previous_interaction_id,
+                aspect_ratio=None if mask_image_bytes else aspect_ratio,
+                resolution=None if mask_image_bytes else resolution,
+                background=background,
+                thinking_level=thinking_level,
+                model=resolved_model,
+            )
+            return self._persist_edit_assets(
+                assets=assets,
+                instruction=instruction,
+                model=resolved_model,
+                parent_file_id=parent_file_id,
+                interaction_id=new_interaction_id,
+                output_name=output_name,
+                has_mask=bool(mask_image_bytes),
+            )
+
+        if not base_image_bytes:
+            raise ValueError("base_image_bytes is required when previous_interaction_id is not set")
+
+        validate_image_format(base_mime_type)
+
+        # Hard mask-based edit uses ImageMetadata(BASE_IMAGE / MASK) and pins dimensions to base image
+        if mask_image_bytes:
+            validate_image_format(mask_mime_type)
+            parts = self.gemini_client.create_masked_edit_parts(
+                base_image_bytes=base_image_bytes,
+                base_mime_type=base_mime_type,
+                mask_image_bytes=mask_image_bytes,
+                mask_mime_type=mask_mime_type,
+            )
+            contents: List[Any] = [*parts, instruction]
+            response = self.gemini_client.generate_content(
+                contents,
+                # Note: aspect_ratio/resolution are pinned to BASE_IMAGE during mask edits
+                background=background,
+                use_grounding=use_grounding,
+                model=resolved_model,
+                thinking_level=thinking_level,
+            )
+            assets = self.gemini_client.extract_outputs(response)
+            return self._persist_edit_assets(
+                assets=assets,
+                instruction=instruction,
+                model=resolved_model,
+                parent_file_id=parent_file_id,
+                interaction_id=None,
+                output_name=output_name,
+                has_mask=True,
+            )
+
+        # Standard single-turn edit — prefer Interactions API when available on NB3 so caller gets interaction_id for follow-ups
+        if resolved_model == MODEL_NANO_BANANA_3 and not use_grounding:
+            assets, new_interaction_id, _ = self.gemini_client.interact_image(
+                prompt=instruction,
+                input_images=[{"data": base_image_bytes, "mime_type": base_mime_type}],
+                aspect_ratio=aspect_ratio,
+                resolution=resolution,
+                background=background,
+                thinking_level=thinking_level,
+                model=resolved_model,
+            )
+            if assets:
+                return self._persist_edit_assets(
+                    assets=assets,
+                    instruction=instruction,
+                    model=resolved_model,
+                    parent_file_id=parent_file_id,
+                    interaction_id=new_interaction_id,
+                    output_name=output_name,
+                    has_mask=False,
+                )
+
+        b64 = base64.b64encode(base_image_bytes).decode("utf-8")
+        image_parts = self.gemini_client.create_image_parts([b64], [base_mime_type])
+        response = self.gemini_client.generate_content(
+            [*image_parts, instruction],
+            aspect_ratio=aspect_ratio,
+            resolution=resolution,
+            background=background,
+            use_grounding=use_grounding,
+            model=resolved_model,
+            thinking_level=thinking_level,
+        )
+        assets = self.gemini_client.extract_outputs(response)
+        return self._persist_edit_assets(
+            assets=assets,
+            instruction=instruction,
+            model=resolved_model,
+            parent_file_id=parent_file_id,
+            interaction_id=None,
+            output_name=output_name,
+            has_mask=False,
+        )
+
+    def _persist_edit_assets(
+        self,
+        *,
+        assets: List[ExtractedAsset],
+        instruction: str,
+        model: str,
+        parent_file_id: Optional[str],
+        interaction_id: Optional[str],
+        output_name: Optional[str],
+        has_mask: bool,
+    ) -> Tuple[List[MCPImage], List[Dict[str, Any]]]:
+        raster_assets = [a for a in assets if not a.is_svg]
+        if not raster_assets:
+            raise ValueError("No edited images returned from Gemini API")
+
+        thumbnails: List[MCPImage] = []
+        metadata_list: List[Dict[str, Any]] = []
+        for idx, asset in enumerate(raster_assets, 1):
+            thumb, meta = self._save_and_record_asset(
+                asset,
+                prefix="edit",
+                index=idx,
+                prompt=instruction,
+                operation_type="edit",
+                model=model,
+                output_name=output_name,
+                parent_file_id=parent_file_id,
+                interaction_id=interaction_id,
+                extra_metadata={
+                    "instruction": instruction,
+                    "edit_index": idx,
+                    "parent_file_id": parent_file_id,
+                    "masked_edit": has_mask,
+                },
+            )
+            if thumb is not None:
+                thumbnails.append(thumb)
+            metadata_list.append(meta)
+        return thumbnails, metadata_list
+
+    # Backward-compatible edit wrappers used by existing callers
     def edit_image_by_file_id(
         self,
         file_id: str,
         edit_prompt: str,
         aspect_ratio: Optional[str] = None,
         resolution: Optional[str] = None,
+        background: Optional[str] = None,
         use_grounding: bool = False,
         model: Optional[str] = None,
+        thinking_level: Optional[str] = None,
         output_name: Optional[str] = None,
     ) -> Tuple[List[MCPImage], List[Dict[str, Any]]]:
-        """
-        Edit image by file_id following workflows.md pattern.
-
-        Implements sequence:
-        1. M->>F: files.get(file_id)
-        2. F-->>M: { uri, mime, status: valid } OR expired/not found
-        3. If expired -> Lookup local path -> Re-upload if needed
-        4. M->>G: generateContent([{file_data:{mime, uri}}, edit_prompt])
-        5. G-->>M: inline edited image
-        6. M->>FS: save new full-res image + new thumbnail
-        7. M->>F: files.upload(new image)
-        8. F-->>M: { name:new_file_id, uri:new_file_uri }
-        9. M->>D: upsert {path2, parent_file_id:file_id, ...}
-        10. M-->>L: { path2, thumb_data_url2, files_api:{name:new_file_id,uri:new_file_uri}, parent_file_id }
-
-        Args:
-            file_id: Files API file ID to edit
-            edit_prompt: Natural language editing instruction
-
-        Returns:
-            Tuple of (thumbnail_images, metadata_list)
-        """
-        try:
-            self.logger.info(
-                f"Editing image by file_id: {file_id}, instruction: '{edit_prompt[:50]}...'"
-            )
-
-            # Step 1-3: Get file from Files API with fallback/re-upload handling
-            file_data_part = self.files_api.create_file_data_part(file_id)
-
-            # Step 4: M->>G: generateContent with file_data + edit_prompt
-            contents = [file_data_part, edit_prompt]
-            response = self.gemini_client.generate_content(
-                contents,
-                aspect_ratio=aspect_ratio,
-                resolution=resolution,
-                use_grounding=use_grounding,
-                model=model,
-            )
-
-            # Step 5: G-->>M: inline edited image
-            edited_images = self.gemini_client.extract_images(response)
-
-            if not edited_images:
-                raise ValueError("No edited images returned from Gemini API")
-
-            # Process each edited image through the full workflow
-            all_thumbnail_images = []
-            all_metadata = []
-
-            for i, image_bytes in enumerate(edited_images):
-                # Steps 6-9: Process edited image through full workflow
-                thumbnail_image, metadata = self._process_edited_image(
-                    image_bytes, edit_prompt, file_id, i + 1, output_name=output_name
-                )
-
-                all_thumbnail_images.append(thumbnail_image)
-                all_metadata.append(metadata)
-
-            self.logger.info(
-                f"Successfully edited image, generated {len(all_thumbnail_images)} result(s)"
-            )
-            return all_thumbnail_images, all_metadata
-
-        except Exception as e:
-            self.logger.error(f"Image editing failed for {file_id}: {e}")
-            raise
+        resolved_model = model or self.config.model_name
+        file_data_part = self.files_api.create_file_data_part(file_id)
+        response = self.gemini_client.generate_content(
+            [file_data_part, edit_prompt],
+            aspect_ratio=aspect_ratio,
+            resolution=resolution,
+            background=background,
+            use_grounding=use_grounding,
+            model=resolved_model,
+            thinking_level=thinking_level,
+        )
+        assets = self.gemini_client.extract_outputs(response)
+        return self._persist_edit_assets(
+            assets=assets,
+            instruction=edit_prompt,
+            model=resolved_model,
+            parent_file_id=file_id,
+            interaction_id=None,
+            output_name=output_name,
+            has_mask=False,
+        )
 
     def edit_image_by_path(
         self,
@@ -272,315 +526,304 @@ class EnhancedImageService:
         file_path: str,
         aspect_ratio: Optional[str] = None,
         resolution: Optional[str] = None,
+        background: Optional[str] = None,
         use_grounding: bool = False,
         model: Optional[str] = None,
+        thinking_level: Optional[str] = None,
         output_name: Optional[str] = None,
     ) -> Tuple[List[MCPImage], List[Dict[str, Any]]]:
-        """
-        Edit image from local file path following workflows.md pattern for path-based editing.
+        if not os.path.exists(file_path):
+            raise ValueError(f"Image file not found: {file_path}")
+        with open(file_path, "rb") as f:
+            image_bytes = f.read()
+        mime_type, _ = mimetypes.guess_type(file_path)
+        if not mime_type or not mime_type.startswith("image/"):
+            mime_type = "image/png"
+        return self.edit_image(
+            instruction=instruction,
+            base_image_bytes=image_bytes,
+            base_mime_type=mime_type,
+            aspect_ratio=aspect_ratio,
+            resolution=resolution,
+            background=background,
+            use_grounding=use_grounding,
+            model=model,
+            thinking_level=thinking_level,
+            output_name=output_name,
+        )
 
-        This handles editing images directly from the local filesystem without base64 encoding.
+    # ------------------------------------------------------------------
+    # Nano Banana 3 Production Workflows
+    # ------------------------------------------------------------------
 
-        Args:
-            instruction: Natural language editing instruction
-            file_path: Local path to the source image file
+    def decompose_layers(
+        self,
+        prompt: Optional[str] = None,
+        *,
+        image_bytes: Optional[bytes] = None,
+        mime_type: str = "image/png",
+        layer_count: int = 4,
+        aspect_ratio: Optional[str] = None,
+        resolution: str = "2K",
+        thinking_level: str = "high",
+        output_name: Optional[str] = None,
+    ) -> Tuple[List[MCPImage], List[Dict[str, Any]], Optional[str]]:
+        """Decompose a scene or image into background plate + transparent RGBA foreground layers."""
+        target_desc = prompt or "Decompose the provided image"
+        full_prompt = (
+            f"{target_desc}. Perform layer decomposition into {layer_count} full-canvas raster layers "
+            "(between 3 and 6 layers): Layer 0 must be a clean, completely inpainted background plate "
+            "with foreground subjects removed; subsequent layers must be pixel-registered transparent "
+            "RGBA PNG foreground elements ordered back-to-front."
+        )
 
-        Returns:
-            Tuple of (thumbnail_images, metadata_list)
-        """
-        try:
-            self.logger.info(
-                f"Editing image from path: {file_path}, instruction: '{instruction[:50]}...'"
+        input_imgs = [{"data": image_bytes, "mime_type": mime_type}] if image_bytes else None
+        assets, interaction_id, _ = self.gemini_client.interact_image(
+            prompt=full_prompt,
+            input_images=input_imgs,
+            aspect_ratio=None if image_bytes else aspect_ratio,
+            resolution=resolution,
+            background="transparent",
+            thinking_level=thinking_level,
+            model=MODEL_NANO_BANANA_3,
+        )
+
+        raster_assets = [a for a in assets if not a.is_svg]
+        if not raster_assets:
+            raise ValueError("Layer decomposition returned no image layers")
+
+        thumbnails: List[MCPImage] = []
+        metadata_list: List[Dict[str, Any]] = []
+        for idx, asset in enumerate(raster_assets):
+            role = "background_plate" if idx == 0 else f"foreground_layer_{idx}"
+            thumb, meta = self._save_and_record_asset(
+                asset,
+                prefix=f"layer{idx}",
+                index=idx + 1,
+                prompt=full_prompt,
+                operation_type="layer_decomposition",
+                model=MODEL_NANO_BANANA_3,
+                output_name=f"{output_name}-layer-{idx}" if output_name else None,
+                interaction_id=interaction_id,
+                extra_metadata={"layer_index": idx, "layer_role": role},
             )
+            if thumb is not None:
+                thumbnails.append(thumb)
+            metadata_list.append(meta)
 
-            # Validate file exists and is readable
-            if not os.path.exists(file_path):
-                raise ValueError(f"Image file not found: {file_path}")
+        return thumbnails, metadata_list, interaction_id
 
-            # Read image file as bytes
-            with open(file_path, "rb") as f:
-                image_bytes = f.read()
+    def generate_svg(
+        self,
+        prompt: str,
+        *,
+        image_bytes: Optional[bytes] = None,
+        mime_type: str = "image/png",
+        aspect_ratio: Optional[str] = None,
+        resolution: str = "2K",
+        background: str = "auto",
+        thinking_level: str = "medium",
+        output_name: Optional[str] = None,
+    ) -> Tuple[List[MCPImage], List[Dict[str, Any]], Optional[str]]:
+        """Generate an editable layered SVG (image/svg+xml) with live <text>/<g> tags + PNG preview."""
+        contents: List[Any] = []
+        if image_bytes:
+            b64 = base64.b64encode(image_bytes).decode("utf-8")
+            contents.extend(self.gemini_client.create_image_parts([b64], [mime_type]))
+        contents.append(prompt)
 
-            # Detect MIME type from file extension or content
-            mime_type, _ = mimetypes.guess_type(file_path)
-            if not mime_type or not mime_type.startswith("image/"):
-                # Fallback to PNG if detection fails
-                mime_type = "image/png"
+        response = self.gemini_client.generate_content(
+            contents=contents,
+            aspect_ratio=aspect_ratio,
+            resolution=resolution,
+            background=background,
+            task="SVG_LAYERING",
+            model=MODEL_NANO_BANANA_3,
+            thinking_level=thinking_level,
+        )
+        assets = self.gemini_client.extract_outputs(response)
+        text_output = self.gemini_client.extract_text(response)
 
-            # Validate image format
-            validate_image_format(mime_type)
+        # Fallback: extract inline <svg> markup from text if model returned SVG inside text part
+        svg_content: Optional[str] = None
+        for asset in assets:
+            if asset.is_svg:
+                svg_content = asset.data.decode("utf-8", errors="replace")
+                break
+        if svg_content is None and "<svg" in text_output:
+            start = text_output.find("<svg")
+            end = text_output.rfind("</svg>")
+            if start != -1 and end != -1:
+                svg_content = text_output[start : end + 6]
+                assets.append(ExtractedAsset(data=svg_content.encode("utf-8"), mime_type="image/svg+xml"))
 
-            # Convert to base64 for Gemini API (only internally, not in tool interface)
-            base_image_b64 = base64.b64encode(image_bytes).decode("utf-8")
+        if not assets:
+            raise ValueError("SVG layering returned neither SVG markup nor preview image")
 
-            # Create parts for Gemini API
-            image_parts = self.gemini_client.create_image_parts([base_image_b64], [mime_type])
-            contents = image_parts + [instruction]
-
-            # Generate edited image
-            response = self.gemini_client.generate_content(
-                contents,
-                aspect_ratio=aspect_ratio,
-                resolution=resolution,
-                use_grounding=use_grounding,
-                model=model,
+        thumbnails: List[MCPImage] = []
+        metadata_list: List[Dict[str, Any]] = []
+        for idx, asset in enumerate(assets, 1):
+            thumb, meta = self._save_and_record_asset(
+                asset,
+                prefix="svg",
+                index=idx,
+                prompt=prompt,
+                operation_type="svg_layering",
+                model=MODEL_NANO_BANANA_3,
+                output_name=output_name,
+                extra_metadata={"task": "SVG_LAYERING", "is_svg": asset.is_svg},
             )
-            edited_images = self.gemini_client.extract_images(response)
+            if thumb is not None:
+                thumbnails.append(thumb)
+            metadata_list.append(meta)
 
-            if not edited_images:
-                raise ValueError("No edited images returned from Gemini API")
+        return thumbnails, metadata_list, svg_content
 
-            # Process each edited image
-            all_thumbnail_images = []
-            all_metadata = []
-
-            for i, edited_image_bytes in enumerate(edited_images):
-                try:
-                    thumbnail_image, metadata = self._process_edited_image(
-                        edited_image_bytes, instruction, parent_file_id=None, edit_index=i + 1,
-                        output_name=output_name
-                    )
-
-                    all_thumbnail_images.append(thumbnail_image)
-                    all_metadata.append(metadata)
-                except Exception as e:
-                    self.logger.error(f"Failed to process edited image {i + 1}: {e}")
-                    # Continue with other images rather than failing completely
-                    continue
-
-            self.logger.info(
-                f"Successfully edited image from path, generated {len(all_thumbnail_images)} result(s)"
-            )
-            return all_thumbnail_images, all_metadata
-
-        except Exception as e:
-            self.logger.error(f"Path-based image editing failed for {file_path}: {e}")
-            raise
-
-    def _detect_image_format(self, image_bytes: bytes) -> str:
-        """
-        Detect actual image format from bytes using PIL.
-
-        Returns: 'png', 'jpeg', 'webp', etc.
-        """
-        try:
-            with PILImage.open(BytesIO(image_bytes)) as img:
-                fmt = img.format.lower() if img.format else self.config.default_image_format
-                # Normalize 'jpg' to 'jpeg' for consistency
-                if fmt == 'jpg':
-                    fmt = 'jpeg'
-                return fmt
-        except Exception as e:
-            self.logger.warning(f"Failed to detect image format, using default: {e}")
-            return self.config.default_image_format
-
-    def _process_generated_image(
+    def segment_object(
         self,
         image_bytes: bytes,
-        response_index: int,
-        image_index: int,
-        prompt: str,
-        negative_prompt: Optional[str],
-        system_instruction: Optional[str],
+        mime_type: str,
+        target: str,
+        *,
+        markup_bytes: Optional[bytes] = None,
+        markup_mime_type: str = "image/png",
+        resolution: str = "2K",
+        thinking_level: str = "medium",
         output_name: Optional[str] = None,
-    ) -> Tuple[MCPImage, Dict[str, Any]]:
-        """
-        Process a generated image through the complete workflow.
-
-        Steps 3-8 from workflows.md generation sequence.
-        """
-        # Detect actual image format from the bytes (Gemini may return JPEG or PNG)
-        actual_format = self._detect_image_format(image_bytes)
-
-        # Step 3: M->>FS: save full-res image
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        image_hash = hashlib.md5(image_bytes).hexdigest()[:8]
-
-        # Use custom output_name if provided, otherwise default to timestamped pattern
-        if output_name:
-            # Sanitize output_name: replace spaces with hyphens, remove special chars
-            safe_name = "".join(c if c.isalnum() or c in "-_" else "-" for c in output_name)
-            safe_name = safe_name.strip("-_")
-            # For multiple images from same generation, add suffix
-            total_index = (response_index - 1) * 10 + image_index  # Unique index across responses
-            if total_index > 1:
-                filename = f"{safe_name}_{total_index}"
-            else:
-                filename = safe_name
-        else:
-            filename = f"gen_{timestamp}_{response_index}_{image_index}_{image_hash}"
-
-        full_path = os.path.join(self.out_dir, f"{filename}.{actual_format}")
-        
-        # Ensure output directory exists
-        os.makedirs(os.path.dirname(full_path), exist_ok=True)
-        
-        # Write image file atomically using temporary file
-        temp_path = f"{full_path}{TEMP_FILE_SUFFIX}"
-        try:
-            with open(temp_path, "wb") as f:
-                f.write(image_bytes)
-            os.rename(temp_path, full_path)
-        except Exception as e:
-            if os.path.exists(temp_path):
-                os.unlink(temp_path)
-            raise ValueError(f"Failed to save image: {e}")
-
-        # Get image dimensions directly from bytes to avoid extra file I/O
-        try:
-            with PILImage.open(BytesIO(image_bytes)) as img:
-                width, height = img.size
-        except Exception as e:
-            # Fallback to file-based approach if bytes approach fails
-            self.logger.warning(f"Using fallback image dimension detection: {e}")
-            with PILImage.open(full_path) as img:
-                width, height = img.size
-
-        # Step 4: M->>FS: create thumbnail (JPEG)
-        thumb_path = os.path.join(self.out_dir, f"{filename}_thumb.jpeg")
-        create_thumbnail(full_path, thumb_path, size=THUMBNAIL_SIZE)
-
-        # Step 5-6: M->>F: files.upload -> F-->>M: { name:file_id, uri:file_uri }
-        try:
-            file_id, file_uri = self.files_api.upload_and_track(
-                full_path, display_name=f"Generated: {prompt[:30]}..."
-            )
-        except Exception as e:
-            self.logger.warning(f"Failed to upload to Files API: {e}")
-            file_id, file_uri = None, None
-
-        # Step 7: M->>D: upsert database record
-        generation_metadata = {
-            "type": "generation",
-            "response_index": response_index,
-            "image_index": image_index,
-            "prompt": prompt,
-            "negative_prompt": negative_prompt,
-            "system_instruction": system_instruction,
-            "synthid_watermark": True,
-        }
-
-        record_id = self.db_service.upsert_image(
-            path=full_path,
-            thumb_path=thumb_path,
-            mime_type=f"image/{actual_format}",
-            width=width,
-            height=height,
-            size_bytes=len(image_bytes),
-            file_id=file_id,
-            file_uri=file_uri,
-            parent_file_id=None,
-            metadata=generation_metadata,
+    ) -> Tuple[List[MCPImage], List[Dict[str, Any]]]:
+        """Segment and isolate target object(s) onto a transparent RGBA PNG background."""
+        prompt = (
+            f"Perform precise object segmentation on the input image to isolate: {target}. "
+            "Output clean cutout(s) on a transparent alpha background with crisp edges."
         )
+        input_imgs: List[Dict[str, Any]] = [{"data": image_bytes, "mime_type": mime_type}]
+        if markup_bytes:
+            input_imgs.append({"data": markup_bytes, "mime_type": markup_mime_type})
+            prompt += " Use the second visual-markup image to target the marked region."
 
-        # Step 8: Create thumbnail MCP image for response
-        with open(thumb_path, "rb") as f:
-            thumb_data = f.read()
+        assets, interaction_id, _ = self.gemini_client.interact_image(
+            prompt=prompt,
+            input_images=input_imgs,
+            resolution=resolution,
+            background="transparent",
+            thinking_level=thinking_level,
+            model=MODEL_NANO_BANANA_3,
+        )
+        raster_assets = [a for a in assets if not a.is_svg]
+        if not raster_assets:
+            raise ValueError("Object segmentation returned no cutout images")
 
-        thumbnail_image = MCPImage(data=thumb_data, format="jpeg")
+        thumbnails: List[MCPImage] = []
+        metadata_list: List[Dict[str, Any]] = []
+        for idx, asset in enumerate(raster_assets, 1):
+            thumb, meta = self._save_and_record_asset(
+                asset,
+                prefix="cutout",
+                index=idx,
+                prompt=prompt,
+                operation_type="object_segmentation",
+                model=MODEL_NANO_BANANA_3,
+                output_name=output_name,
+                interaction_id=interaction_id,
+                extra_metadata={"target": target, "background": "transparent"},
+            )
+            if thumb is not None:
+                thumbnails.append(thumb)
+            metadata_list.append(meta)
+        return thumbnails, metadata_list
 
-        # Build complete metadata response
-        metadata = {
-            **generation_metadata,
-            "database_id": record_id,
-            "full_path": full_path,
-            "thumb_path": thumb_path,
-            "width": width,
-            "height": height,
-            "size_bytes": len(image_bytes),
-            "files_api": {"name": file_id, "uri": file_uri} if file_id else None,
-        }
-
-        return thumbnail_image, metadata
-
-    def _process_edited_image(
-        self, image_bytes: bytes, instruction: str, parent_file_id: Optional[str], edit_index: int,
+    def upscale_image(
+        self,
+        image_bytes: bytes,
+        mime_type: str,
+        *,
+        target_resolution: str = "4K",
+        instruction: Optional[str] = None,
         output_name: Optional[str] = None,
-    ) -> Tuple[MCPImage, Dict[str, Any]]:
-        """
-        Process an edited image through the complete workflow.
-
-        Steps 6-9 from workflows.md editing sequence.
-        """
-        # Detect actual image format from the bytes (Gemini may return JPEG or PNG)
-        actual_format = self._detect_image_format(image_bytes)
-
-        # Step 6: M->>FS: save new full-res image + new thumbnail
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        image_hash = hashlib.md5(image_bytes).hexdigest()[:8]
-
-        # Use custom output_name if provided, otherwise default to timestamped pattern
-        if output_name:
-            # Sanitize output_name: replace spaces with hyphens, remove special chars
-            safe_name = "".join(c if c.isalnum() or c in "-_" else "-" for c in output_name)
-            safe_name = safe_name.strip("-_")
-            # For multiple edited images, add suffix
-            if edit_index > 1:
-                filename = f"{safe_name}_{edit_index}"
-            else:
-                filename = safe_name
-        else:
-            filename = f"edit_{timestamp}_{edit_index}_{image_hash}"
-
-        full_path = os.path.join(self.out_dir, f"{filename}.{actual_format}")
-        with open(full_path, "wb") as f:
-            f.write(image_bytes)
-
-        # Get image dimensions
-        with PILImage.open(full_path) as img:
-            width, height = img.size
-
-        # Create 256px thumbnail (JPEG)
-        thumb_path = os.path.join(self.out_dir, f"{filename}_thumb.jpeg")
-        create_thumbnail(full_path, thumb_path, size=256)
-
-        # Step 7-8: M->>F: files.upload -> F-->>M: { name:new_file_id, uri:new_file_uri }
-        try:
-            new_file_id, new_file_uri = self.files_api.upload_and_track(
-                full_path, display_name=f"Edited: {instruction[:30]}..."
-            )
-        except Exception as e:
-            self.logger.warning(f"Failed to upload edited image to Files API: {e}")
-            new_file_id, new_file_uri = None, None
-
-        # Step 9: M->>D: upsert database record with parent_file_id
-        edit_metadata = {
-            "type": "edit",
-            "instruction": instruction,
-            "edit_index": edit_index,
-            "parent_file_id": parent_file_id,
-            "synthid_watermark": True,
-        }
-
-        record_id = self.db_service.upsert_image(
-            path=full_path,
-            thumb_path=thumb_path,
-            mime_type=f"image/{actual_format}",
-            width=width,
-            height=height,
-            size_bytes=len(image_bytes),
-            file_id=new_file_id,
-            file_uri=new_file_uri,
-            parent_file_id=parent_file_id,
-            metadata=edit_metadata,
+    ) -> Tuple[List[MCPImage], List[Dict[str, Any]]]:
+        """Upscale an image to 2K, 4K, or 8K while preserving composition and aspect ratio."""
+        b64 = base64.b64encode(image_bytes).decode("utf-8")
+        parts = self.gemini_client.create_image_parts([b64], [mime_type])
+        prompt = instruction or (
+            f"Upscale this image to {target_resolution} resolution, enhancing fine details "
+            "and sharpness while strictly preserving the exact composition, colors, and aspect ratio."
         )
+        # Note: Do not pass aspect_ratio on UPSCALE — NB3 inherits from input image
+        response = self.gemini_client.generate_content(
+            contents=[*parts, prompt],
+            resolution=target_resolution,
+            task="UPSCALE",
+            model=MODEL_NANO_BANANA_3,
+        )
+        assets = [a for a in self.gemini_client.extract_outputs(response) if not a.is_svg]
+        if not assets:
+            raise ValueError("Upscale operation returned no output image")
 
-        # Create thumbnail MCP image for response
-        with open(thumb_path, "rb") as f:
-            thumb_data = f.read()
+        thumbnails: List[MCPImage] = []
+        metadata_list: List[Dict[str, Any]] = []
+        for idx, asset in enumerate(assets, 1):
+            thumb, meta = self._save_and_record_asset(
+                asset,
+                prefix=f"upscale_{target_resolution.lower()}",
+                index=idx,
+                prompt=prompt,
+                operation_type="upscale",
+                model=MODEL_NANO_BANANA_3,
+                output_name=output_name,
+                extra_metadata={"task": "UPSCALE", "target_resolution": target_resolution},
+            )
+            if thumb is not None:
+                thumbnails.append(thumb)
+            metadata_list.append(meta)
+        return thumbnails, metadata_list
 
-        thumbnail_image = MCPImage(data=thumb_data, format="jpeg")
-
-        # Build complete metadata response
-        metadata = {
-            **edit_metadata,
-            "database_id": record_id,
-            "full_path": full_path,
-            "thumb_path": thumb_path,
-            "width": width,
-            "height": height,
-            "size_bytes": len(image_bytes),
-            "files_api": {"name": new_file_id, "uri": new_file_uri} if new_file_id else None,
+    def dense_perception(
+        self,
+        image_bytes: bytes,
+        mime_type: str,
+        perception_type: str = "metric_depth",
+        *,
+        focus_prompt: Optional[str] = None,
+        resolution: str = "2K",
+        output_name: Optional[str] = None,
+    ) -> Tuple[List[MCPImage], List[Dict[str, Any]]]:
+        """Generate pixel-aligned dense perception maps (depth, 3D surface normals, or instance segmentation)."""
+        type_prompts = {
+            "metric_depth": "Generate a pixel-aligned steerable monocular metric depth map for this scene.",
+            "surface_normals": "Generate a pixel-aligned camera-space 3D surface normal RGB map for this scene.",
+            "instance_segmentation": "Generate a pixel-aligned dense instance segmentation RGB map separating every object instance.",
         }
+        prompt = type_prompts.get(perception_type, type_prompts["metric_depth"])
+        if focus_prompt:
+            prompt += f" Focus specifically on: {focus_prompt}"
 
-        return thumbnail_image, metadata
+        assets, interaction_id, _ = self.gemini_client.interact_image(
+            prompt=prompt,
+            input_images=[{"data": image_bytes, "mime_type": mime_type}],
+            resolution=resolution,
+            background="opaque",
+            thinking_level="high",
+            model=MODEL_NANO_BANANA_3,
+        )
+        raster_assets = [a for a in assets if not a.is_svg]
+        if not raster_assets:
+            raise ValueError(f"Dense perception ({perception_type}) returned no map image")
+
+        thumbnails: List[MCPImage] = []
+        metadata_list: List[Dict[str, Any]] = []
+        for idx, asset in enumerate(raster_assets, 1):
+            thumb, meta = self._save_and_record_asset(
+                asset,
+                prefix=f"dense_{perception_type}",
+                index=idx,
+                prompt=prompt,
+                operation_type="dense_perception",
+                model=MODEL_NANO_BANANA_3,
+                output_name=output_name,
+                interaction_id=interaction_id,
+                extra_metadata={"perception_type": perception_type},
+            )
+            if thumb is not None:
+                thumbnails.append(thumb)
+            metadata_list.append(meta)
+        return thumbnails, metadata_list

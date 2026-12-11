@@ -3,7 +3,10 @@ Tool for getting output directory statistics.
 """
 
 from fastmcp import FastMCP, Context
-from fastmcp.tools.tool import ToolResult
+try:
+    from fastmcp.tools import ToolResult
+except ImportError:  # older fastmcp releases
+    from fastmcp.tools.tool import ToolResult
 from mcp.types import TextContent
 from ..services import get_file_image_service
 import logging

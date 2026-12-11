@@ -51,7 +51,7 @@ def test_aspect_ratio():
 
         print("\n🚀 Calling Gemini API with aspectRatio='16:9'...")
         response = client.models.generate_content(
-            model="gemini-2.5-flash-image-preview",
+            model="gemini-2.5-flash-image",
             contents=contents,
             config=config
         )

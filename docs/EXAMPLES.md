@@ -126,7 +126,7 @@ mcp__nanobanana__generate_image(
     """,
     aspect_ratio="2:3",
     resolution="2K",
-    model="gemini-3-pro-image-preview"
+    model="gemini-3-pro-image"
 )
 ```
 
@@ -411,7 +411,7 @@ composite = mcp__nanobanana__generate_image(
     - Professional artistic composition
     """,
     aspect_ratio="3:2",
-    model="gemini-3-pro-image-preview"  # Needed for multi-image
+    model="gemini-3-pro-image"  # Needed for multi-image
 )
 ```
 
@@ -453,7 +453,7 @@ mcp__nanobanana__generate_image(
     - Professional photography
     """,
     aspect_ratio="1:1",
-    model="gemini-3-pro-image-preview"  # Essential for hand accuracy
+    model="gemini-3-pro-image"  # Essential for hand accuracy
 )
 ```
 
@@ -492,7 +492,7 @@ mcp__nanobanana__generate_image(
     - Landscape 16:9 for social sharing
     """,
     use_grounding=True,  # Enable real-time Google Search data
-    model="gemini-3-pro-image-preview",  # Required for grounding
+    model="gemini-3-pro-image",  # Required for grounding
     aspect_ratio="16:9"
 )
 ```
@@ -529,7 +529,7 @@ mcp__nanobanana__generate_image(
     - Clean, data-focused design
     """,
     use_grounding=True,
-    model="gemini-3-pro-image-preview",
+    model="gemini-3-pro-image",
     aspect_ratio="21:9"
 )
 ```
@@ -581,7 +581,7 @@ mcp__nanobanana__generate_image(
     """,
     aspect_ratio="3:4",
     resolution="4K",  # Critical for large format print
-    model="gemini-3-pro-image-preview"
+    model="gemini-3-pro-image"
 )
 ```
 

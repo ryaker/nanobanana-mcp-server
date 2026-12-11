@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-This repository contains a production-ready **Nano Banana MCP Server** - an AI-powered image generation and editing server that leverages Google's Gemini image models through the FastMCP framework. The codebase implements a complete MCP (Model Context Protocol) server with modular architecture, comprehensive error handling, and production-ready features.
+This repository contains a remote-ready **Nano Banana 3 MCP Server** (Streamable HTTP + stdio) powered by Google's `gemini-nano-banana-3` (and Nano Banana 2 / Pro / 1) through FastMCP 4.x and `google-genai>=3.8.0`.
 
 ## Development Commands
 
@@ -26,8 +26,8 @@ fastmcp dev nanobanana_mcp_server.server:create_app
 # Direct Python execution
 python -m nanobanana_mcp_server.server
 
-# HTTP transport mode
-FASTMCP_TRANSPORT=http python -m nanobanana_mcp_server.server
+# HTTP / Streamable HTTP transport mode (ASGI entrypoint)
+FASTMCP_TRANSPORT=http uvicorn asgi:app --host 0.0.0.0 --port 9000
 ```
 
 ### Development Workflow
@@ -60,7 +60,7 @@ The codebase follows a **layered architecture** with clear separation of concern
 1. **Entry Point Layer** (`server.py`) - Application factory and main entry point
 2. **Core Layer** (`core/`) - FastMCP server setup and fundamental components
 3. **Service Layer** (`services/`) - Business logic and external API integration
-4. **Tool Layer** (`tools/`) - MCP tool implementations (generate_image with mode parameter for both generation and editing, upload_file, output_stats, maintenance)
+4. **Tool Layer** (`tools/`) - MCP tools: `generate_image`, `edit_image`, `decompose_layers`, `generate_svg`, `segment_object`, `upscale_image`, `dense_perception`, specialized generation tools (`generate_icon`, `generate_pattern`, `generate_diagram`, `restore_image`, `generate_story`), `list_reference_images`, `show_output_stats`, `maintenance`, `start_here`, docs tools
 5. **Resource Layer** (`resources/`) - MCP resource implementations (file metadata, templates)
 6. **Prompt Layer** (`prompts/`) - Reusable prompt templates organized by category
 7. **Configuration Layer** (`config/`) - Settings management and environment handling
@@ -100,10 +100,11 @@ The codebase follows a **layered architecture** with clear separation of concern
 ### Dependency Management
 
 **Key Dependencies**:
-- `fastmcp>=2.11.0`: MCP server framework
-- `google-genai>=0.3.0`: Gemini API integration
+- `fastmcp>=4.0.0`: MCP server framework (Streamable HTTP, stateless MCP 2026-07-28 + 2025-11-25)
+- `google-genai>=3.8.0`: Gemini API & Interactions API integration (`gemini-nano-banana-3`)
 - `pillow>=10.4.0`: Image processing utilities
 - `pydantic>=2.0.0`: Data validation and serialization
+- `starlette` / `uvicorn`: Remote ASGI server with `/mcp`, `/health`, `/ul`, `/dl/{asset_id}`
 
 **Development Dependencies**:
 - `ruff`: Fast Python linter and formatter

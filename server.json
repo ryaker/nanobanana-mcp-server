@@ -1,21 +1,22 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-07-09/server.schema.json",
   "name": "io.github.zhongweili/nanobanana-mcp-server",
-  "description": "An MCP server that provides image generation and editing capabilities",
+  "description": "Remote-ready MCP server (Streamable HTTP) for Gemini Nano Banana 3 image generation, precision editing, layer decomposition, and SVG layering",
   "status": "active",
   "repository": {
     "url": "https://github.com/zhongweili/nanobanana-mcp-server",
     "source": "github"
   },
-  "version": "1.0.0",
+  "version": "0.3.0",
   "packages": [
     {
       "registry_type": "pypi",
       "registry_base_url": "https://pypi.org",
       "identifier": "nanobanana-mcp-server",
-      "version": "1.0.0",
+      "version": "0.3.0",
       "transport": {
-        "type": "stdio"
+        "type": "streamable-http",
+        "url": "http://localhost:9000/mcp"
       },
       "environment_variables": [
         {
@@ -30,6 +31,12 @@
           "is_required": false,
           "format": "string",
           "name": "IMAGE_OUTPUT_DIR"
+        },
+        {
+          "description": "Origin authentication mode (none behind Cloudflare OAuth/Access, or bearer)",
+          "is_required": false,
+          "format": "string",
+          "name": "MCP_AUTH_MODE"
         }
       ]
     }

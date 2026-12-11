@@ -83,7 +83,7 @@ mcp__nanobanana__generate_image(
 mcp__nanobanana__generate_image(
     input_image_path_1="/home/youruser/nanobanana-images/uploads/upload_abc123.jpg",
     prompt="PRESERVE EXACTLY: [features to keep from the reference]. NEW: [what to add or change].",
-    model="gemini-3.1-flash-image-preview",  # or gemini-3-pro-image-preview for max consistency
+    model="gemini-3.1-flash-image",  # or gemini-3-pro-image for max consistency
     aspect_ratio="1:1",
 )
 ```
@@ -135,7 +135,7 @@ mcp__nanobanana__generate_image(
     input_image_path_3="/path/to/style_reference.jpg",
     prompt="Place the person from image 1 at the location from image 2,
             rendered in the artistic style of image 3.",
-    model="gemini-3-pro-image-preview",  # Pro for best multi-reference results
+    model="gemini-3-pro-image",  # Pro for best multi-reference results
 )
 ```
 

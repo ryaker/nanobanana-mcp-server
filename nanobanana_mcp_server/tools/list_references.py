@@ -3,7 +3,10 @@
 from typing import Annotated
 from pydantic import Field
 from fastmcp import FastMCP
-from fastmcp.tools.tool import ToolResult
+try:
+    from fastmcp.tools import ToolResult
+except ImportError:  # older fastmcp releases
+    from fastmcp.tools.tool import ToolResult
 from mcp.types import TextContent
 from ..config.references import list_references, DEFAULT_REFERENCES_PATH
 import logging
