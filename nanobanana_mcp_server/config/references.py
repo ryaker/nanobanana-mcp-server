@@ -72,6 +72,9 @@ def resolve_reference(name: str, references: Optional[Dict[str, str]] = None) ->
 
     path = references.get(name)
 
+    if path and path.startswith("catalog:"):
+        return path
+
     if path:
         # Expand ~ and validate exists
         expanded = os.path.expanduser(path)
@@ -96,6 +99,9 @@ def list_references(references: Optional[Dict[str, str]] = None) -> Dict[str, di
 
     result = {}
     for name, path in references.items():
+        if path.startswith("catalog:"):
+            result[name] = {"path": path, "exists": True, "size_mb": None}
+            continue
         expanded = os.path.expanduser(path)
         exists = os.path.exists(expanded)
         result[name] = {

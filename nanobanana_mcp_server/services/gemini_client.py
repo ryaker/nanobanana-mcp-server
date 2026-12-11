@@ -12,6 +12,7 @@ from google import genai
 import httpx
 
 from ..config.settings import GeminiConfig, ServerConfig
+from .job_service import record_usage
 
 
 @dataclass
@@ -96,6 +97,7 @@ class GeminiClient:
         task: Optional[str] = None,
         thinking_level: Optional[str] = None,
         use_grounding: bool = False,
+        extra_inputs: Optional[List[Dict[str, Any]]] = None,
     ) -> InteractionResult:
         """Generate or edit images with one Interactions API call.
 
@@ -114,6 +116,7 @@ class GeminiClient:
                     {"type": "image_metadata", "reference_type": item["reference_type"].lower()}
                 ]
             content.append(entry)
+        content.extend(extra_inputs or [])  # video and document blocks, passed through
         if prompt:
             content.append({"type": "text", "text": prompt})
 
@@ -155,6 +158,12 @@ class GeminiClient:
             self.logger.error(f"Gemini Interactions API error: {e}")
             raise
 
+        usage = getattr(interaction, "usage", None)
+        counts = {
+            name: getattr(usage, name, None)
+            for name in ("total_input_tokens", "total_output_tokens", "total_thought_tokens", "total_tokens")
+        }
+        record_usage({k: v for k, v in counts.items() if isinstance(v, int)})
         assets, text = self.extract_outputs(interaction)
         return InteractionResult(
             assets=assets, interaction_id=getattr(interaction, "id", None), text=text

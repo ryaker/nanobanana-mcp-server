@@ -21,6 +21,11 @@ EXPECTED_TOOLS = {
     "list_reference_images",
     "show_output_stats",
     "maintenance",
+    "get_job",
+    "show_job_stats",
+    "make_mask",
+    "preview_image",
+    "catalog_update",
 }
 
 
@@ -68,6 +73,8 @@ async def test_writing_tools_are_not_marked_read_only(server):
         "dense_perception",
         "get_catalog_image",
         "maintenance",
+        "make_mask",
+        "catalog_update",
     }
     async with Client(server) as client:
         tools = {t.name: t for t in await client.list_tools()}

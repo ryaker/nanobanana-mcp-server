@@ -42,16 +42,24 @@ class NanoBananaMCP:
 - edit_image: change an existing image with plain language, a binary hard mask, or a previous_interaction_id for multi-turn edits. The image can come from any source, including the image catalog (catalog_id).
 - decompose_layers, generate_svg, segment_object, upscale_image, dense_perception: Nano Banana 3 workflows.
 - search_catalog, get_catalog_image: find and fetch images already in the image catalog (when the server has one).
+- make_mask: black-and-white edit mask from words. edit_image can also do this itself with mask_target.
+- preview_image: large previews to judge faces, text and transparency.
+- get_job, show_job_stats: results of long calls, and time and token use.
+- catalog_update: tag catalog images.
 - list_reference_images, show_output_stats, maintenance: housekeeping.
 
 ## Tips
 1. Every result has an asset_id and an interaction_id. Pass interaction_id as previous_interaction_id to keep editing without re-uploading.
 2. When the catalog is on, every output also gets a catalog_id. Use catalog_id as the image input to edit or reuse anything generated earlier.
-3. Full-size files come back as download links in download_urls."""
+3. Full-size files come back as download links in download_urls.
+4. A long call returns a job_id instead of images. Call get_job with it; never call the tool again for the same request.
+5. Pass idempotency_key on a generating call if you might need to repeat it.
+6. Edits keep the source size. Change one thing per turn and say what must stay the same."""
 
     def _register_tools(self):
         from ..tools.catalog_tools import register_catalog_tools
         from ..tools.generate_image import register_generate_image_tool
+        from ..tools.job_runner import register_job_tools
         from ..tools.list_references import register_list_references_tool
         from ..tools.maintenance import register_maintenance_tool
         from ..tools.nano_banana_3_tools import register_nano_banana_3_tools
@@ -65,6 +73,7 @@ class NanoBananaMCP:
         register_list_references_tool(self.server)
         register_output_stats_tool(self.server)
         register_maintenance_tool(self.server)
+        register_job_tools(self.server)
 
     def _register_resources(self):
         from ..resources.file_metadata import register_file_metadata_resource

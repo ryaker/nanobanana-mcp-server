@@ -1,6 +1,6 @@
 """Shared parameter types for the image tools."""
 
-from typing import Literal
+from typing import List, Literal, Optional
 
 AspectRatioType = Literal[
     "1:1",
@@ -21,3 +21,6 @@ AspectRatioType = Literal[
 ResolutionType = Literal["1K", "2K", "4K", "8K"]
 BackgroundType = Literal["auto", "opaque", "transparent"]
 ThinkingLevelType = Literal["minimal", "medium", "high"]
+
+TagsType = Optional[List[str]]
+RESOLUTION_HELP = "1K and 2K are rendered natively; 4K and 8K are upscaled by the model."

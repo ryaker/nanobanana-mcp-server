@@ -17,6 +17,9 @@ from ..services.image_input_resolver import ResolvedImage, resolve_single_image
 
 logger = logging.getLogger(__name__)
 
+# Larger SVGs (they can embed megabytes of raster data) are only offered as a download.
+MAX_INLINE_SVG_CHARS = 60_000
+
 
 def build_download_url(asset_id: str, server_config: Optional[ServerConfig] = None) -> str:
     """Build the download URL for an asset served by this server's /dl/{asset_id}.
@@ -134,6 +137,14 @@ def build_asset_tool_result(
             ids += f", catalog_id: {catalog_id}"
         lines.append(f"  {idx}. {filename}{role_tag} ({ids})")
         lines.append(f"     📏 {dims}{mime} • 💾 {size_kb} KB")
+        if mime != "image/svg+xml":
+            if meta.get("has_alpha"):
+                lines.append(
+                    f"     🏁 has_alpha: true, {meta.get('transparent_percent', 0)}% transparent "
+                    "(checkerboard in the preview)"
+                )
+            else:
+                lines.append("     has_alpha: false")
         if catalog_url:
             lines.append(f"     📥 Catalog download: {catalog_url}")
         if dl_url:
@@ -145,6 +156,12 @@ def build_asset_tool_result(
             "(pass as previous_interaction_id to edit_image to keep editing this image)"
         )
 
+    if svg_content and len(svg_content) > MAX_INLINE_SVG_CHARS:
+        lines.append(
+            f"\n🧩 The layered SVG is {len(svg_content) // 1024} KB, too large to show here. "
+            "Use its download link above."
+        )
+        svg_content = None
     if svg_content:
         lines.append("\n🧩 **Editable layered SVG (image/svg+xml):**\n" + "```xml\n" + svg_content + "\n```")
 
@@ -171,3 +188,8 @@ def build_asset_tool_result(
 def get_enhanced_service():
     """Lazy lookup for EnhancedImageService."""
     return get_enhanced_image_service()
+
+
+def project_tags(tags: Optional[List[str]], project: Optional[str]) -> List[str]:
+    """User tags plus project:<name>."""
+    return list(tags or []) + ([f"project:{project}"] if project else [])

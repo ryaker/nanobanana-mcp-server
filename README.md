@@ -24,6 +24,17 @@ There is no model to pick. Nano Banana 3 generates, edits, makes true transparen
 
 Every image tool takes its input from any one of: image_url, image_base64, asset_id, catalog_id, or a server path.
 
+## Long calls and retries
+
+Generating tools run as jobs. A call that does not finish within `NANOBANANA_SYNC_WAIT_SECONDS`
+(default 18, below a 25 s proxy timeout) returns a `job_id` for `get_job`. Identical calls in flight are
+joined, and `idempotency_key` returns the first result for 24 hours. Job records live in
+`IMAGE_OUTPUT_DIR/jobs.db`.
+
+Also available: `make_mask` (and `edit_image(mask_target=...)`), `preview_image`, `show_job_stats`,
+`catalog_update`. Edits keep the source size by default. Outdated client skills: see
+[docs/SKILL_MIGRATION.md](docs/SKILL_MIGRATION.md).
+
 ## Image catalog (optional)
 
 Set ASSET_CATALOG_URL (for example http://localhost:8765/api/catalog) to connect an Asset Intelligence image catalog. Then:

@@ -1,6 +1,8 @@
 """Core image generation tool for Nano Banana 3."""
 
+import base64
 import json
+import os
 from typing import Annotated, List, Optional
 
 from fastmcp import Context, FastMCP
@@ -15,13 +17,57 @@ from ..config.constants import MAX_INPUT_IMAGES
 from ..config.references import load_references, resolve_reference
 from ..core.exceptions import ValidationError
 from ..services.catalog_client import get_catalog_client
+from .job_runner import as_job
 from .tool_helpers import (
     build_asset_tool_result,
+    project_tags,
     get_enhanced_service,
     reference_paths_of,
     resolve_input_source,
 )
-from .tool_types import AspectRatioType, BackgroundType, ResolutionType, ThinkingLevelType
+from .tool_types import (
+    RESOLUTION_HELP,
+    AspectRatioType,
+    BackgroundType,
+    ResolutionType,
+    TagsType,
+    ThinkingLevelType,
+)
+
+_MAX_PDF_BYTES = 20 * 1024 * 1024
+
+
+def _media_inputs(video_url: Optional[str], pdf: Optional[str]) -> List[dict]:
+    """Video and document blocks used to ground a generation."""
+    blocks = []
+    if video_url:
+        if not video_url.startswith("https://"):
+            raise ValidationError("input_video_url must be an https URL (a YouTube link works)")
+        blocks.append({"type": "video", "uri": video_url})
+    if pdf:
+        if pdf.startswith("https://"):
+            blocks.append({"type": "document", "uri": pdf, "mime_type": "application/pdf"})
+            return blocks
+        if os.path.isfile(os.path.expanduser(pdf)):
+            with open(os.path.expanduser(pdf), "rb") as f:
+                data = f.read(_MAX_PDF_BYTES + 1)
+        else:
+            try:
+                data = base64.b64decode(pdf.split("base64,", 1)[-1], validate=True)
+            except ValueError as e:
+                raise ValidationError(
+                    "input_pdf must be an https URL, a server path, or base64 data"
+                ) from e
+        if not data.startswith(b"%PDF") or len(data) > _MAX_PDF_BYTES:
+            raise ValidationError("input_pdf is not a PDF of 20 MB or less")
+        blocks.append(
+            {
+                "type": "document",
+                "data": base64.b64encode(data).decode(),
+                "mime_type": "application/pdf",
+            }
+        )
+    return blocks
 
 
 def _json_list(raw: Optional[str], name: str) -> List[str]:
@@ -46,6 +92,7 @@ def register_generate_image_tool(server: FastMCP):
             "openWorldHint": True,
         }
     )
+    @as_job()
     def generate_image(
         prompt: Annotated[
             str,
@@ -64,11 +111,14 @@ def register_generate_image_tool(server: FastMCP):
         ] = None,
         aspect_ratio: Annotated[
             Optional[AspectRatioType],
-            Field(description="Output aspect ratio (14 supported, from 1:8 to 8:1)."),
+            Field(
+                description="Output aspect ratio: these 14 are all the API accepts (custom ratios "
+                "such as 2:1 are rejected)."
+            ),
         ] = None,
         resolution: Annotated[
             Optional[ResolutionType],
-            Field(description="Output resolution: 1K (default), 2K, 4K, or 8K."),
+            Field(description="Output resolution (default 1K). " + RESOLUTION_HELP),
         ] = None,
         background: Annotated[
             Optional[BackgroundType],
@@ -80,7 +130,10 @@ def register_generate_image_tool(server: FastMCP):
         ] = None,
         thinking_level: Annotated[
             Optional[ThinkingLevelType],
-            Field(description="Reasoning level: 'minimal', 'medium' (default), or 'high'."),
+            Field(
+                description="'minimal', 'medium' (default), or 'high'. Use high for dense text and "
+                "exact layouts; it takes longer and returns a job_id."
+            ),
         ] = None,
         use_grounding: Annotated[
             bool,
@@ -130,6 +183,20 @@ def register_generate_image_tool(server: FastMCP):
         output_name: Annotated[
             Optional[str], Field(description="Optional base filename for saved image(s).")
         ] = None,
+        input_video_url: Annotated[
+            Optional[str], Field(description="https video or YouTube link to ground the image in.")
+        ] = None,
+        input_pdf: Annotated[
+            Optional[str],
+            Field(description="PDF to ground the image in: https URL, server path, or base64."),
+        ] = None,
+        tags: Annotated[TagsType, Field(description="Catalog tags for the outputs.")] = None,
+        project: Annotated[
+            Optional[str], Field(description="Project name, saved as the tag project:<name>.")
+        ] = None,
+        subject: Annotated[
+            Optional[str], Field(description="Catalog subject, e.g. a character name.")
+        ] = None,
         ctx: Context = None,
     ) -> ToolResult:
         """Generate images with Nano Banana 3, optionally guided by reference images from any source.
@@ -166,7 +233,10 @@ def register_generate_image_tool(server: FastMCP):
                 raise ValidationError(
                     f"Unknown reference name '{name}'. Available: {list(registry.keys())}"
                 )
-            resolved = resolve_input_source(image_path=ref_path)
+            if ref_path.startswith("catalog:"):
+                resolved = resolve_input_source(catalog_id=ref_path)
+            else:
+                resolved = resolve_input_source(image_path=ref_path)
             if resolved:
                 resolved_inputs.append(resolved)
                 used_named_references = True
@@ -185,7 +255,8 @@ def register_generate_image_tool(server: FastMCP):
             )
 
         # Offer an existing catalog image instead of generating a near-duplicate.
-        if not skip_asset_check and not resolved_inputs:
+        extra_inputs = _media_inputs(input_video_url, input_pdf)
+        if not skip_asset_check and not resolved_inputs and not extra_inputs:
             check = get_catalog_client().check_similar(
                 prompt,
                 subject=reference_name if used_named_references else None,
@@ -228,6 +299,9 @@ def register_generate_image_tool(server: FastMCP):
             thinking_level=thinking_level,
             output_name=output_name,
             reference_paths=reference_paths_of(resolved_inputs),
+            extra_inputs=extra_inputs or None,
+            tags=project_tags(tags, project) or None,
+            subject=subject,
         )
         return build_asset_tool_result(
             title=f"Generated {len(metadata)} image(s)",
