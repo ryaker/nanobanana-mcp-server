@@ -2,9 +2,11 @@
 decomposition, layered SVG, object segmentation, upscaling, and dense visual perception."""
 
 import logging
-from typing import Annotated, Literal, Optional
+from typing import Annotated, List, Literal, Optional
 
 from fastmcp import Context, FastMCP
+from fastmcp.utilities.types import Image as MCPImage
+from mcp.types import TextContent
 try:
     from fastmcp.tools import ToolResult
 except ImportError:  # older fastmcp releases
@@ -12,13 +14,23 @@ except ImportError:  # older fastmcp releases
 from pydantic import Field
 
 from ..core.exceptions import ValidationError
+from ..utils import pixel_ops
+from .job_runner import as_job
 from .tool_helpers import (
     build_asset_tool_result,
     get_enhanced_service,
+    project_tags,
     reference_paths_of,
     resolve_input_source,
 )
-from .tool_types import AspectRatioType, BackgroundType, ResolutionType, ThinkingLevelType
+from .tool_types import (
+    RESOLUTION_HELP,
+    AspectRatioType,
+    BackgroundType,
+    ResolutionType,
+    TagsType,
+    ThinkingLevelType,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -42,6 +54,7 @@ def register_nano_banana_3_tools(server: FastMCP):
             "openWorldHint": True,
         }
     )
+    @as_job()
     def edit_image(
         instruction: Annotated[
             str,
@@ -94,10 +107,13 @@ def register_nano_banana_3_tools(server: FastMCP):
         ] = None,
         aspect_ratio: Annotated[
             Optional[AspectRatioType],
-            Field(description="Optional aspect ratio (ignored for mask edits, which keep the base size)."),
+            Field(
+                description="Leave empty to keep the source's ratio (mask edits always keep it)."
+            ),
         ] = None,
         resolution: Annotated[
-            Optional[ResolutionType], Field(description="Optional output resolution: 1K, 2K, 4K, 8K.")
+            Optional[ResolutionType],
+            Field(description="Leave empty to keep the source's size. " + RESOLUTION_HELP),
         ] = None,
         background: Annotated[
             Optional[BackgroundType],
@@ -113,6 +129,35 @@ def register_nano_banana_3_tools(server: FastMCP):
         output_name: Annotated[
             Optional[str], Field(description="Optional output filename base.")
         ] = None,
+        mask_target: Annotated[
+            Optional[str],
+            Field(description="Build the mask from words, e.g. 'the background' or 'the mug'."),
+        ] = None,
+        mask_grow_px: Annotated[
+            int, Field(description="Widen the mask_target selection by this many pixels.", ge=0, le=127)
+        ] = 0,
+        mask_inverse: Annotated[
+            bool,
+            Field(description="Edit everything except mask_target (keep the subject, change the rest)."),
+        ] = False,
+        mask_include_shadow: Annotated[
+            bool, Field(description="Count mask_target's shadows and reflections as part of it.")
+        ] = False,
+        markup_image_url: Annotated[
+            Optional[str],
+            Field(description="Annotated copy (circles, arrows, callouts) showing where to edit."),
+        ] = None,
+        markup_image_base64: Annotated[
+            Optional[str], Field(description="Annotated copy as base64.")
+        ] = None,
+        markup_image_path: Annotated[
+            Optional[str], Field(description="Server path of an annotated copy.")
+        ] = None,
+        tags: Annotated[TagsType, Field(description="Catalog tags for the output.")] = None,
+        project: Annotated[
+            Optional[str], Field(description="Project name, saved as the tag project:<name>.")
+        ] = None,
+        subject: Annotated[Optional[str], Field(description="Catalog subject.")] = None,
         ctx: Context = None,
     ) -> ToolResult:
         """Edit an image with Nano Banana 3, from any source including the image catalog."""
@@ -137,13 +182,37 @@ def register_nano_banana_3_tools(server: FastMCP):
         )
         if mask and not base:
             raise ValidationError("A mask edit needs the base image as well as the mask.")
+        mask_data = mask.data if mask else None
+        mask_mime = mask.mime_type if mask else "image/png"
+        if mask_target:
+            if mask:
+                raise ValidationError("Give either a mask image or mask_target, not both.")
+            if not base:
+                raise ValidationError("mask_target needs the image to edit, not only an interaction id.")
+            mask_data = get_enhanced_service().make_mask(
+                base.data,
+                base.mime_type,
+                mask_target,
+                grow_px=mask_grow_px,
+                include_shadow=mask_include_shadow,
+                inverse=mask_inverse,
+            )
+        markup = resolve_input_source(
+            image_path=markup_image_path,
+            image_url=markup_image_url,
+            image_base64=markup_image_base64,
+        )
 
         thumbnails, metadata = get_enhanced_service().edit_image(
             instruction=instruction,
             base_image_bytes=base.data if base else None,
             base_mime_type=base.mime_type if base else "image/png",
-            mask_image_bytes=mask.data if mask else None,
-            mask_mime_type=mask.mime_type if mask else "image/png",
+            mask_image_bytes=mask_data,
+            mask_mime_type=mask_mime,
+            markup_bytes=markup.data if markup else None,
+            markup_mime_type=markup.mime_type if markup else "image/png",
+            tags=project_tags(tags, project) or None,
+            subject=subject,
             previous_interaction_id=previous_interaction_id,
             aspect_ratio=aspect_ratio,
             resolution=resolution,
@@ -158,17 +227,24 @@ def register_nano_banana_3_tools(server: FastMCP):
         extra_lines = []
         if base:
             extra_lines.append(f"🖼️ **Edited from:** {base.source_label}")
-        if mask:
-            extra_lines.append("🎭 **Mode:** hard binary mask (unmasked pixels preserved)")
+        if mask_data:
+            extra_lines.append("🎭 **Mode:** hard binary mask (pixels outside the mask are identical)")
         elif previous_interaction_id:
             extra_lines.append(f"🔗 **Continued from:** {previous_interaction_id}")
+        source_size = metadata[0].get("source_size")
+        output_size = [metadata[0].get("width"), metadata[0].get("height")]
+        if source_size and source_size != output_size:
+            extra_lines.append(
+                f"📐 **Size changed:** {source_size[0]}×{source_size[1]} → "
+                f"{output_size[0]}×{output_size[1]}"
+            )
         return build_asset_tool_result(
             title=f"Edited {len(metadata)} image(s)",
             thumbnails=thumbnails,
             metadata=metadata,
             extra_lines=extra_lines,
             extra_structured={
-                "masked_edit": bool(mask),
+                "masked_edit": bool(mask_data),
                 "previous_interaction_id": previous_interaction_id,
                 "source": base.source_label if base else None,
             },
@@ -181,6 +257,7 @@ def register_nano_banana_3_tools(server: FastMCP):
             "openWorldHint": True,
         }
     )
+    @as_job(slow=lambda a: True)
     def decompose_layers(
         prompt: Annotated[
             Optional[str],
@@ -207,6 +284,10 @@ def register_nano_banana_3_tools(server: FastMCP):
             ThinkingLevelType, Field(description="Reasoning level (default 'high' for clean separation).")
         ] = "high",
         output_name: Annotated[Optional[str], Field(description="Optional base filename.")] = None,
+        layer_names: Annotated[
+            Optional[List[str]],
+            Field(description="Names of the foreground layers, in order. Used in the manifest."),
+        ] = None,
         ctx: Context = None,
     ) -> ToolResult:
         """Split an image into Layer 0 (inpainted background) plus transparent RGBA foreground layers."""
@@ -229,13 +310,28 @@ def register_nano_banana_3_tools(server: FastMCP):
             resolution=resolution,
             thinking_level=thinking_level,
             output_name=output_name,
+            layer_names=layer_names,
         )
+        manifest = [
+            {
+                "index": m["layer_index"],
+                "name": m.get("layer_name"),
+                "role": m["layer_role"],
+                "asset_id": m["asset_id"],
+                "catalog_id": m.get("catalog_id"),
+            }
+            for m in metadata
+        ]
+        manifest_lines = [
+            f"  {e['index']}: {e['name'] or e['role']} → {e['catalog_id'] or e['asset_id']}"
+            for e in manifest
+        ]
         return build_asset_tool_result(
             title=f"Decomposed into {len(metadata)} layers",
             thumbnails=thumbnails,
             metadata=metadata,
-            extra_lines=["🧩 Layer 0 = background plate; layers 1+ = transparent RGBA elements"],
-            extra_structured={"layer_count": len(metadata)},
+            extra_lines=["🧩 Manifest (layer: id), bottom to top:", *manifest_lines],
+            extra_structured={"layer_count": len(metadata), "manifest": manifest},
         )
 
     @server.tool(
@@ -245,6 +341,7 @@ def register_nano_banana_3_tools(server: FastMCP):
             "openWorldHint": True,
         }
     )
+    @as_job(slow=lambda a: True)
     def generate_svg(
         prompt: Annotated[
             str,
@@ -301,6 +398,7 @@ def register_nano_banana_3_tools(server: FastMCP):
             "openWorldHint": True,
         }
     )
+    @as_job()
     def segment_object(
         target: Annotated[
             str,
@@ -327,6 +425,10 @@ def register_nano_banana_3_tools(server: FastMCP):
             Literal["1K", "2K", "4K"], Field(description="Output resolution (default 2K).")
         ] = "2K",
         output_name: Annotated[Optional[str], Field(description="Optional output filename.")] = None,
+        thinking_level: Annotated[
+            ThinkingLevelType,
+            Field(description="'medium' (default); use 'high' for fine edges or crowded scenes."),
+        ] = "medium",
         ctx: Context = None,
     ) -> ToolResult:
         """Isolate one or more objects onto a true transparent RGBA PNG."""
@@ -350,6 +452,7 @@ def register_nano_banana_3_tools(server: FastMCP):
             markup_bytes=markup.data if markup else None,
             markup_mime_type=markup.mime_type if markup else "image/png",
             resolution=resolution,
+            thinking_level=thinking_level,
             output_name=output_name,
         )
         return build_asset_tool_result(
@@ -366,6 +469,7 @@ def register_nano_banana_3_tools(server: FastMCP):
             "openWorldHint": True,
         }
     )
+    @as_job(slow=lambda a: True)
     def upscale_image(
         target_resolution: Annotated[
             Literal["2K", "4K", "8K"], Field(description="Target resolution: 2K, 4K, or 8K.")
@@ -407,6 +511,7 @@ def register_nano_banana_3_tools(server: FastMCP):
             "openWorldHint": True,
         }
     )
+    @as_job()
     def dense_perception(
         perception_type: Annotated[
             Literal["metric_depth", "surface_normals", "instance_segmentation"],
@@ -453,3 +558,78 @@ def register_nano_banana_3_tools(server: FastMCP):
             metadata=metadata,
             extra_structured={"perception_type": perception_type},
         )
+
+    @server.tool(
+        annotations={
+            "title": "Build a black-and-white edit mask from words",
+            "readOnlyHint": False,
+            "openWorldHint": True,
+        }
+    )
+    @as_job()
+    def make_mask(
+        target: Annotated[
+            str, Field(description="What to select, e.g. 'the person' or 'the sky'.", min_length=1)
+        ],
+        image_url: Annotated[Optional[str], Field(description="URL of the source image.")] = None,
+        image_base64: Annotated[Optional[str], Field(description="Base64 or data URI of the image.")] = None,
+        asset_id: Annotated[Optional[str], Field(description="asset_id of the image.")] = None,
+        catalog_id: Annotated[Optional[str], Field(description="Image catalog id of the image.")] = None,
+        image_path: Annotated[Optional[str], Field(description="Server path of the image.")] = None,
+        grow_px: Annotated[int, Field(description="Widen the selection by this many pixels.", ge=0, le=127)] = 0,
+        include_shadow: Annotated[bool, Field(description="Include its shadows and reflections.")] = False,
+        inverse: Annotated[
+            bool, Field(description="Make white everything except the target, to protect it.")
+        ] = False,
+        output_name: Annotated[Optional[str], Field(description="Optional output filename.")] = None,
+        ctx: Context = None,
+    ) -> ToolResult:
+        """Binary PNG at the source size (white = edit, black = keep). Pass its asset_id to
+        edit_image as mask_asset_id."""
+        base = _require_input_image(
+            "source image",
+            image_path=image_path,
+            image_url=image_url,
+            image_base64=image_base64,
+            asset_id=asset_id,
+            catalog_id=catalog_id,
+        )
+        service = get_enhanced_service()
+        mask = service.make_mask(
+            base.data,
+            base.mime_type,
+            target,
+            grow_px=grow_px,
+            include_shadow=include_shadow,
+            inverse=inverse,
+        )
+        thumbnails, metadata = service.save_mask(mask, target=target, output_name=output_name)
+        return build_asset_tool_result(
+            title=f"Mask of '{target}'" + (" (inverted)" if inverse else ""),
+            thumbnails=thumbnails,
+            metadata=metadata,
+            extra_structured={"target": target, "inverse": inverse},
+        )
+
+    @server.tool(annotations={"title": "Larger preview of images", "readOnlyHint": True})
+    def preview_image(
+        ids: Annotated[
+            List[str],
+            Field(description="asset_id or catalog_id values (1-8).", min_length=1, max_length=8),
+        ],
+        size: Annotated[
+            int, Field(description="Longest side of each preview in pixels.", ge=256, le=1536)
+        ] = 1024,
+    ) -> ToolResult:
+        """Show images large enough to judge faces and text. Transparency shows as a checkerboard."""
+        per_image = size if len(ids) == 1 else min(size, 768)
+        content = []
+        shown = []
+        for ref in ids:
+            image = _require_input_image(f"image {ref}", asset_id=ref)
+            content.append(TextContent(type="text", text=ref))
+            content.append(
+                MCPImage(data=pixel_ops.preview_jpeg(image.data, per_image), format="jpeg")
+            )
+            shown.append(ref)
+        return ToolResult(content=content, structured_content={"ids": shown, "size": per_image})

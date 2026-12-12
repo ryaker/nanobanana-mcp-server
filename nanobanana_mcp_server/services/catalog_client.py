@@ -123,6 +123,30 @@ class CatalogClient:
             raise CatalogError(f"Catalog list failed: {e}") from e
         return resp.json()
 
+    def find_by_filename(
+        self,
+        prefix: str = "",
+        created_after: str = "",
+        limit: int = 10,
+        max_scan: int = 10000,
+    ) -> List[Dict[str, Any]]:
+        """Newest-first images whose filename starts with `prefix`. The catalog's own search
+        does not look at filenames, so this walks the listing."""
+        after = created_after.replace("T", " ")
+        found: List[Dict[str, Any]] = []
+        for offset in range(0, max_scan, 100):
+            page = self.list_assets(limit=100, offset=offset).get("results", [])
+            for item in page:
+                if after and str(item.get("created_at", "")).replace("T", " ") < after:
+                    return found
+                if str(item.get("filename", "")).lower().startswith(prefix.lower()):
+                    found.append(item)
+                    if len(found) >= limit:
+                        return found
+            if len(page) < 100:
+                break
+        return found
+
     def fetch_image(self, asset_id: str) -> Tuple[bytes, str, str]:
         """Download a catalog image by id. Returns (bytes, mime_type, filename)."""
         self._require_enabled()
@@ -196,6 +220,7 @@ class CatalogClient:
         model: str,
         reference_images: Optional[List[str]] = None,
         tags: Optional[List[str]] = None,
+        subject: Optional[str] = None,
     ) -> Optional[str]:
         """Save a generated image (by local file path) into the catalog. Returns the catalog id."""
         if not self.enabled:
@@ -208,6 +233,8 @@ class CatalogClient:
             "generation_model": model,
             "reference_images": reference_images or [],
         }
+        if subject:
+            payload["subject"] = subject
         try:
             with httpx.Client(timeout=self.timeout) as client:
                 resp = client.post(

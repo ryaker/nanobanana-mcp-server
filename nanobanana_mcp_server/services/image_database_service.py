@@ -185,6 +185,68 @@ class ImageDatabaseService:
             ).fetchone()
             return self._row_to_record(row) if row else None
 
+    def get_by_interaction_id(self, interaction_id: str) -> Optional[ImageRecord]:
+        """The first raster output of an interaction."""
+        with sqlite3.connect(self.db_path) as conn:
+            conn.row_factory = sqlite3.Row
+            row = conn.execute(
+                "SELECT * FROM images WHERE interaction_id = ? AND width > 0 ORDER BY id LIMIT 1",
+                (interaction_id,),
+            ).fetchone()
+            return self._row_to_record(row) if row else None
+
+    def set_metadata(self, asset_id: str, **values: Any) -> None:
+        """Merge values into one record's metadata."""
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute(
+                "UPDATE images SET metadata = json_patch(COALESCE(metadata, '{}'), ?) "
+                "WHERE asset_id = ?",
+                (json.dumps(values), asset_id),
+            )
+
+    def catalog_records(self) -> Dict[str, Dict[str, Any]]:
+        """Metadata of locally known catalog images, keyed by catalog id."""
+        with sqlite3.connect(self.db_path) as conn:
+            rows = conn.execute(
+                "SELECT metadata FROM images WHERE json_extract(metadata, '$.catalog_id') IS NOT NULL "
+                "ORDER BY id"
+            ).fetchall()
+        records: Dict[str, Dict[str, Any]] = {}
+        for (raw,) in rows:
+            meta = json.loads(raw)
+            # The generating record comes first; later imports of the same id do not replace it.
+            records.setdefault(meta["catalog_id"], meta)
+        return records
+
+    def annotate_catalog_image(
+        self, catalog_id: str, tags: List[str], subject: Optional[str]
+    ) -> Dict[str, Any]:
+        """Add tags or a subject to a catalog image, in this server's index."""
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS catalog_notes "
+                "(catalog_id TEXT PRIMARY KEY, tags TEXT, subject TEXT)"
+            )
+            row = conn.execute(
+                "SELECT tags, subject FROM catalog_notes WHERE catalog_id = ?", (catalog_id,)
+            ).fetchone()
+            merged = sorted(set(json.loads(row[0]) if row else []) | set(tags))
+            subject = subject or (row[1] if row else None)
+            conn.execute(
+                "INSERT OR REPLACE INTO catalog_notes VALUES (?, ?, ?)",
+                (catalog_id, json.dumps(merged), subject),
+            )
+        return {"catalog_id": catalog_id, "tags": merged, "subject": subject}
+
+    def catalog_notes(self) -> Dict[str, Dict[str, Any]]:
+        with sqlite3.connect(self.db_path) as conn:
+            if not conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE name = 'catalog_notes'"
+            ).fetchone():
+                return {}
+            rows = conn.execute("SELECT catalog_id, tags, subject FROM catalog_notes").fetchall()
+        return {cid: {"tags": json.loads(tags), "subject": subject} for cid, tags, subject in rows}
+
     def get_by_file_id(self, file_id: str) -> Optional[ImageRecord]:
         """Get image record by Files API file_id."""
         with sqlite3.connect(self.db_path) as conn:

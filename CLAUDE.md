@@ -27,6 +27,8 @@ Always run tests with IMAGE_OUTPUT_DIR set to a temp directory, so the real imag
 - services/enhanced_image_service.py: generate, edit, decompose, svg, segment, upscale, dense perception. Saves outputs and, when configured, files them in the catalog.
 - services/catalog_client.py: REST client for the Asset Intelligence catalog (search, fetch by id, save output, similar check, download link).
 - services/image_input_resolver.py: turns any input (url, base64, asset_id, catalog_id, path) into an image.
+- services/job_service.py + tools/job_runner.py: every generating tool is wrapped in @as_job (returns job_id when slow, dedupes retries). Wrap new generating tools the same way.
+- utils/pixel_ops.py: source-size matching, masks, mask compositing, transparency previews.
 - tools/: MCP tool definitions. tool_helpers.py builds download URLs and results; tool_types.py holds the shared parameter enums.
 - config/: constants.py (single model constant, limits) and settings.py (env loading).
 

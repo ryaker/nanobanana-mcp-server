@@ -23,7 +23,18 @@ It makes transparent RGBA images, edits with plain language or hard masks, keeps
 | search_catalog | Find images already in the image catalog |
 | get_catalog_image | Pull a catalog image onto the server and preview it |
 | list_reference_images | Named references for character and brand consistency |
+| make_mask | Black-and-white edit mask from words |
+| preview_image | Large previews to judge faces, text and transparency |
+| get_job, show_job_stats | Result of a long call; time and token use |
+| catalog_update | Tag catalog images |
 | show_output_stats, maintenance | Housekeeping |
+
+## Long calls, retries and duplicates
+
+A call that takes longer than a few seconds returns a job_id (layer splits, SVG, upscaling, 4K/8K and high
+thinking do so almost at once). Call get_job(job_id=..., wait_seconds=15) until it is done. Do not call the tool again.
+An identical call made while the first is running joins it. For a repeat-safe request, pass idempotency_key:
+the same key returns the first result for 24 hours.
 
 ## Where an input image can come from
 
@@ -46,11 +57,23 @@ Every result has an interaction_id.
 1. generate_image(prompt="Sunlit Scandinavian living room, 16:9")  -> interaction_id: "abc..."
 2. edit_image(instruction="Add a cobalt-blue vase on the table", previous_interaction_id="abc...")
 
+## Keeping things the same
+
+- Edits keep the source's size unless you pass resolution or aspect_ratio.
+- Change one thing per turn and end with a keep clause: "Keep the face, pose, clothing and layout exactly."
+- To change the background only: edit_image(asset_id=..., instruction="...", mask_target="the person", mask_inverse=true)
+- To point at a spot, send an annotated copy (circles, arrows, callouts) as markup_image_url / _base64 / _path.
+
 ## Hard-mask edits
 
 Give a base image and a binary PNG mask (white = edit here, black = keep exactly):
 edit_image(asset_id="img_123", mask_image_url="https://example.com/mask.png",
            instruction="Replace the mug inside the mask with a matte terracotta one")
+
+## Finding images again
+
+search_catalog(filename="<output_name>") lists the files made with that name. created_after, tag and source_tool
+narrow further. Plain query text searches descriptions and prompts, not filenames.
 
 ## Recipes
 
@@ -61,6 +84,9 @@ edit_image(asset_id="img_123", mask_image_url="https://example.com/mask.png",
 
 ## Notes
 
+- Aspect ratios are fixed to the 14 listed; custom ratios such as 2:1 are rejected by the API.
+- 1K and 2K are rendered natively; 4K and 8K are upscaled by the model.
+- generate_image can ground on input_video_url (a YouTube link works) or input_pdf.
 - Transparent output is always PNG. Upscaling takes the image only (no prompt) and keeps its aspect ratio.
 - 8K upscaling needs an input of about 2K or larger. Layer splits and SVGs can take a few minutes.
 - Full-size files come back as links in download_urls; the catalog link works without this server's login.

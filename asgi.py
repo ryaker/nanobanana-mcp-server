@@ -170,10 +170,13 @@ async def download_asset(request: Request) -> Response:
     if target_path is None or not target_path.exists():
         return JSONResponse({"error": "not_found", "asset_id": asset_ref}, status_code=404)
 
+    # Images open in the browser; ?download=1 forces a file download.
+    wants_download = request.query_params.get("download") in ("1", "true", "yes")
     return FileResponse(
         path=str(target_path),
         media_type=media_type or "application/octet-stream",
         filename=target_path.name,
+        content_disposition_type="attachment" if wants_download else "inline",
     )
 
 

@@ -21,11 +21,13 @@ from PIL import Image as PILImage
 
 from ..config.constants import ASPECT_RATIOS, TEMP_FILE_SUFFIX, THUMBNAIL_SIZE
 from ..config.settings import GeminiConfig
-from ..utils.image_utils import create_thumbnail, validate_image_format
+from ..utils import pixel_ops
+from ..utils.image_utils import validate_image_format
 from .catalog_client import CatalogClient
 from .files_api_service import FilesAPIService
 from .gemini_client import ExtractedAsset, GeminiClient
 from .image_database_service import ImageDatabaseService
+from .job_service import current_tool
 
 Thumbs = List[MCPImage]
 Metas = List[Dict[str, Any]]
@@ -95,6 +97,18 @@ class EnhancedImageService:
             safe_name = "asset"
         return f"{safe_name}_{index}" if index > 1 else safe_name
 
+    def _reserve_name(self, filename: str, extension: str) -> Tuple[str, str]:
+        """Claim an unused name, so a reused output_name never overwrites an earlier image."""
+        candidate, number = filename, 1
+        while True:
+            path = os.path.join(self.out_dir, f"{candidate}.{extension}")
+            try:
+                with open(path, "xb"):
+                    return candidate, path
+            except FileExistsError:
+                number += 1
+                candidate = f"{filename}-{number}"
+
     def _save_atomic(self, full_path: str, data: bytes) -> None:
         os.makedirs(os.path.dirname(full_path), exist_ok=True)
         temp_path = f"{full_path}{TEMP_FILE_SUFFIX}"
@@ -121,6 +135,8 @@ class EnhancedImageService:
         extra_metadata: Optional[Dict[str, Any]] = None,
         reference_paths: Optional[List[str]] = None,
         save_to_catalog: bool = True,
+        tags: Optional[List[str]] = None,
+        subject: Optional[str] = None,
     ) -> Tuple[Optional[MCPImage], Dict[str, Any]]:
         """Save an image or SVG, make a thumbnail, record it in the DB, and save it to the catalog."""
         actual_format = self._detect_image_format(asset.data, asset.mime_type)
@@ -132,12 +148,14 @@ class EnhancedImageService:
         else:
             filename = f"{prefix}_{timestamp}_{index}_{digest}"
 
-        full_path = os.path.join(self.out_dir, f"{filename}.{actual_format}")
+        os.makedirs(self.out_dir, exist_ok=True)
+        filename, full_path = self._reserve_name(filename, actual_format)
         self._save_atomic(full_path, asset.data)
 
         width = 0
         height = 0
         has_alpha = False
+        transparent_percent = 0.0
         thumb_path = ""
         thumbnail_image: Optional[MCPImage] = None
 
@@ -147,12 +165,14 @@ class EnhancedImageService:
             mime_type = f"image/{actual_format}"
             with PILImage.open(BytesIO(asset.data)) as img:
                 width, height = img.size
-                has_alpha = img.mode in ("RGBA", "LA") or "transparency" in img.info
+                has_alpha = pixel_ops.has_alpha(img)
+                transparent_percent = pixel_ops.transparent_percent(img)
 
             thumb_path = os.path.join(self.out_dir, f"{filename}_thumb.jpeg")
-            create_thumbnail(full_path, thumb_path, size=THUMBNAIL_SIZE)
-            with open(thumb_path, "rb") as f:
-                thumbnail_image = MCPImage(data=f.read(), format="jpeg")
+            preview = pixel_ops.preview_jpeg(asset.data, THUMBNAIL_SIZE)
+            with open(thumb_path, "wb") as f:
+                f.write(preview)
+            thumbnail_image = MCPImage(data=preview, format="jpeg")
 
         asset_id = self.db_service.generate_asset_id()
         meta_payload: Dict[str, Any] = {
@@ -160,6 +180,10 @@ class EnhancedImageService:
             "prompt": prompt,
             "model": self.model,
             "has_alpha": has_alpha,
+            "transparent_percent": transparent_percent,
+            "source_tool": current_tool(),
+            "tags": tags or [],
+            "subject": subject,
             "synthid_watermark": actual_format != "svg",
             **(extra_metadata or {}),
         }
@@ -203,9 +227,12 @@ class EnhancedImageService:
                 prompt=prompt,
                 model=self.model,
                 reference_images=reference_paths,
+                tags=(tags or []) + ([f"tool:{current_tool()}"] if current_tool() else []),
+                subject=subject,
             )
             if catalog_id:
                 metadata["catalog_id"] = catalog_id
+                self.db_service.set_metadata(asset_id, catalog_id=catalog_id)
                 link = self.catalog.download_link(catalog_id)
                 if link:
                     metadata["catalog_download_url"] = link
@@ -226,6 +253,8 @@ class EnhancedImageService:
         extra_metadata: Optional[Dict[str, Any]] = None,
         reference_paths: Optional[List[str]] = None,
         include_svg: bool = False,
+        tags: Optional[List[str]] = None,
+        subject: Optional[str] = None,
     ) -> Tuple[Thumbs, Metas]:
         kept = [a for a in assets if include_svg or not a.is_svg]
         if not kept:
@@ -244,6 +273,8 @@ class EnhancedImageService:
                 interaction_id=interaction_id,
                 extra_metadata={**(extra_metadata or {}), "output_index": idx},
                 reference_paths=reference_paths,
+                tags=tags,
+                subject=subject,
             )
             if thumb is not None:
                 thumbs.append(thumb)
@@ -289,6 +320,9 @@ class EnhancedImageService:
         thinking_level: Optional[str] = None,
         output_name: Optional[str] = None,
         reference_paths: Optional[List[str]] = None,
+        extra_inputs: Optional[List[Dict[str, Any]]] = None,
+        tags: Optional[List[str]] = None,
+        subject: Optional[str] = None,
     ) -> Tuple[Thumbs, Metas]:
         """Generate n images, optionally conditioned on reference images (bytes, mime_type)."""
         self.logger.info(f"Generating {n} image(s) with {self.model}: '{prompt[:50]}...'")
@@ -314,6 +348,7 @@ class EnhancedImageService:
                     background=background,
                     use_grounding=use_grounding,
                     thinking_level=thinking_level,
+                    extra_inputs=extra_inputs,
                 )
                 thumbs, metas = self._persist_assets(
                     result.assets,
@@ -331,6 +366,8 @@ class EnhancedImageService:
                         "resolution": resolution,
                     },
                     reference_paths=reference_paths,
+                    tags=tags,
+                    subject=subject,
                 )
                 all_thumbs.extend(thumbs)
                 all_metas.extend(metas)
@@ -345,6 +382,14 @@ class EnhancedImageService:
     # Editing (natural language, hard mask, multi-turn)
     # ------------------------------------------------------------------
 
+    def _source_size(
+        self, base_image_bytes: Optional[bytes], previous_interaction_id: Optional[str]
+    ) -> Optional[Tuple[int, int]]:
+        if base_image_bytes:
+            return pixel_ops.image_size(base_image_bytes)
+        record = self.db_service.get_by_interaction_id(previous_interaction_id)
+        return (record.width, record.height) if record and record.width else None
+
     def edit_image(
         self,
         instruction: str,
@@ -353,6 +398,8 @@ class EnhancedImageService:
         base_mime_type: str = "image/png",
         mask_image_bytes: Optional[bytes] = None,
         mask_mime_type: str = "image/png",
+        markup_bytes: Optional[bytes] = None,
+        markup_mime_type: str = "image/png",
         previous_interaction_id: Optional[str] = None,
         parent_file_id: Optional[str] = None,
         aspect_ratio: Optional[str] = None,
@@ -363,12 +410,24 @@ class EnhancedImageService:
         output_name: Optional[str] = None,
         reference_paths: Optional[List[str]] = None,
         source_label: Optional[str] = None,
+        tags: Optional[List[str]] = None,
+        subject: Optional[str] = None,
     ) -> Tuple[Thumbs, Metas]:
-        """Edit an image from a base image (optionally with a hard mask) or a previous interaction."""
+        """Edit an image from a base image (optionally with a hard mask) or a previous interaction.
+
+        Without resolution or aspect_ratio the output matches the source's size.
+        """
         if not base_image_bytes and not previous_interaction_id:
             raise ValueError("Provide a base image or a previous_interaction_id to edit")
         if mask_image_bytes and not base_image_bytes:
             raise ValueError("A mask edit needs the base image as well as the mask")
+
+        source_size = self._source_size(base_image_bytes, previous_interaction_id)
+        keep_size = bool(source_size) and not resolution and not aspect_ratio
+        if source_size:
+            resolution = resolution or pixel_ops.resolution_for(*source_size)
+            if keep_size:
+                aspect_ratio = nearest_aspect_ratio(*source_size)
 
         input_images: List[Dict[str, Any]] = []
         if base_image_bytes:
@@ -382,9 +441,17 @@ class EnhancedImageService:
             input_images.append(
                 {"data": mask_image_bytes, "mime_type": mask_mime_type, "reference_type": "mask"}
             )
+        prompt = instruction
+        if markup_bytes:
+            validate_image_format(markup_mime_type)
+            input_images.append({"data": markup_bytes, "mime_type": markup_mime_type})
+            prompt += (
+                "\n\nThe last image is an annotated copy marking where to make the change "
+                "(circles, arrows, callouts). Follow it, and do not draw the annotations."
+            )
 
         result = self.gemini_client.interact(
-            instruction,
+            prompt,
             input_images=input_images or None,
             previous_interaction_id=previous_interaction_id,
             # With a mask, the output size is pinned to the base image.
@@ -394,8 +461,26 @@ class EnhancedImageService:
             thinking_level=thinking_level,
             use_grounding=use_grounding and not mask_image_bytes,
         )
-        return self._persist_assets(
-            result.assets,
+
+        assets = [a for a in result.assets if not a.is_svg]
+        if mask_image_bytes:
+            # The model does not promise to leave the rest alone, so paste its work through the mask.
+            assets = [
+                ExtractedAsset(
+                    pixel_ops.composite_masked(base_image_bytes, a.data, mask_image_bytes),
+                    "image/png",
+                )
+                for a in assets
+            ]
+        elif keep_size:
+            for i, a in enumerate(assets):
+                if pixel_ops.image_size(a.data) != source_size:
+                    resized = pixel_ops.resize_if_same_shape(a.data, source_size)
+                    if resized:
+                        assets[i] = ExtractedAsset(resized, "image/png")
+
+        thumbs, metas = self._persist_assets(
+            assets,
             prefix="edit",
             prompt=instruction,
             operation_type="edit",
@@ -408,9 +493,60 @@ class EnhancedImageService:
                 "masked_edit": bool(mask_image_bytes),
                 "previous_interaction_id": previous_interaction_id,
                 "source": source_label,
+                "source_size": list(source_size) if source_size else None,
             },
             reference_paths=reference_paths,
+            tags=tags,
+            subject=subject,
         )
+        return thumbs, metas
+
+    def make_mask(
+        self,
+        image_bytes: bytes,
+        mime_type: str,
+        target: str,
+        *,
+        grow_px: int = 0,
+        include_shadow: bool = False,
+        inverse: bool = False,
+    ) -> bytes:
+        """Binary PNG at the source size: white = area to edit, black = keep."""
+        size = pixel_ops.image_size(image_bytes)
+        shadow = (
+            "Include the shadows and reflections it casts."
+            if include_shadow
+            else "Exclude shadows and reflections."
+        )
+        result = self.gemini_client.interact(
+            f"Create a segmentation mask for {target} in this image: that area solid pure white, "
+            f"every other pixel solid pure black. {shadow} Pixel-aligned with the input, same "
+            "framing, no gray, no outlines, no text.",
+            input_images=[{"data": image_bytes, "mime_type": mime_type}],
+            aspect_ratio=nearest_aspect_ratio(*size),
+            resolution="1K",
+            output_mime_type="image/png",
+        )
+        raster = [a for a in result.assets if not a.is_svg]
+        if not raster:
+            raise ValueError("The model returned no mask image")
+        return pixel_ops.build_mask(raster[0].data, size, grow_px=grow_px, inverse=inverse)
+
+    def save_mask(
+        self, mask: bytes, *, target: str, output_name: Optional[str] = None
+    ) -> Tuple[Thumbs, Metas]:
+        """Keep a mask as an asset. Masks are working files, so they stay out of the catalog."""
+        thumb, meta = self._save_and_record_asset(
+            ExtractedAsset(mask, "image/png"),
+            prefix="mask",
+            index=1,
+            prompt=f"Mask of {target}",
+            operation_type="mask",
+            output_name=output_name,
+            extra_metadata={"target": target},
+            save_to_catalog=False,
+        )
+        return ([thumb] if thumb is not None else []), [meta]
 
     # ------------------------------------------------------------------
     # Nano Banana 3 workflows
@@ -427,6 +563,7 @@ class EnhancedImageService:
         resolution: str = "2K",
         thinking_level: str = "high",
         output_name: Optional[str] = None,
+        layer_names: Optional[List[str]] = None,
     ) -> Tuple[Thumbs, Metas, Optional[str]]:
         """Split an image (or a described scene) into a background plate plus transparent layers."""
         target_desc = prompt or "Decompose the provided image"
@@ -436,6 +573,8 @@ class EnhancedImageService:
             "Layer 0 is the clean, fully inpainted background with all foreground subjects and text "
             "removed. Each following layer isolates one foreground element on a transparent background."
         )
+        if layer_names:
+            full_prompt += " The foreground layers, in order, are: " + ", ".join(layer_names) + "."
         ratio = aspect_ratio
         if image_bytes:
             with PILImage.open(BytesIO(image_bytes)) as img:
@@ -459,12 +598,19 @@ class EnhancedImageService:
             thumb, meta = self._save_and_record_asset(
                 asset,
                 prefix=f"layer{idx}",
-                index=idx + 1,
+                # A given name already carries the layer number.
+                index=1 if output_name else idx + 1,
                 prompt=full_prompt,
                 operation_type="layer_decomposition",
                 output_name=f"{output_name}-layer-{idx}" if output_name else None,
                 interaction_id=result.interaction_id,
-                extra_metadata={"layer_index": idx, "layer_role": role},
+                extra_metadata={
+                    "layer_index": idx,
+                    "layer_role": role,
+                    "layer_name": "background"
+                    if idx == 0
+                    else (layer_names[idx - 1] if layer_names and idx <= len(layer_names) else None),
+                },
             )
             if thumb is not None:
                 thumbs.append(thumb)
