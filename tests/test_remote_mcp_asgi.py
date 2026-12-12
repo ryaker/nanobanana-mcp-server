@@ -57,6 +57,10 @@ def test_upload_and_download_roundtrip(asgi_client):
     assert dl_resp.status_code == 200
     assert dl_resp.content == png_data
     assert dl_resp.headers["content-type"].startswith("image/png")
+    # Opens in the browser by default; ?download=1 forces a file download.
+    assert dl_resp.headers["content-disposition"].startswith("inline")
+    forced = asgi_client.get(f"/dl/{asset_id}?download=1")
+    assert forced.headers["content-disposition"].startswith("attachment")
 
 
 def test_download_blocks_traversal_and_missing_asset(asgi_client):

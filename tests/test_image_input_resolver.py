@@ -56,3 +56,38 @@ def test_resolve_by_asset_id(tmp_path):
     assert resolved is not None
     assert resolved.data == raw
     assert resolved.asset_id == asset_id
+
+
+def test_redirect_to_loopback_is_blocked(monkeypatch):
+    """A public URL that redirects to localhost must not be fetched."""
+    import httpx
+
+    from nanobanana_mcp_server.services import image_input_resolver as r
+
+    monkeypatch.setattr(
+        r.socket, "getaddrinfo", lambda host, *a, **k: [(2, 1, 6, "", ("93.184.216.34", 0))]
+    )
+    requested = []
+
+    def handler(request):
+        requested.append(str(request.url))
+        return httpx.Response(302, headers={"location": "http://127.0.0.1:8765/api/assets"})
+
+    real_client = httpx.Client
+    monkeypatch.setattr(
+        r.httpx,
+        "Client",
+        lambda **kw: real_client(transport=httpx.MockTransport(handler), **kw),
+    )
+    with pytest.raises(ValidationError):
+        r.fetch_image_url("https://public.example/pic.png")
+    assert requested == ["https://public.example/pic.png"]
+
+
+def test_catalog_annotation_keeps_subject(tmp_path):
+    db = ImageDatabaseService(db_path=str(tmp_path / "images.db"))
+    note = db.annotate_catalog_image("abc123def456", ["a"], "Shaun")
+    assert note["subject"] == "Shaun"
+    again = db.annotate_catalog_image("abc123def456", ["b"], None)
+    assert again["subject"] == "Shaun" and again["tags"] == ["a", "b"]
+    assert db.catalog_notes()["abc123def456"]["subject"] == "Shaun"

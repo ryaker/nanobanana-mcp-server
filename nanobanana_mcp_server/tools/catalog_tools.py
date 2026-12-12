@@ -119,6 +119,7 @@ def register_catalog_tools(server: FastMCP):
             cid = str(r.get("id"))
             r["tags"] = _tags_of(cid, records, notes)
             r["source_tool"] = records.get(cid, {}).get("source_tool")
+            r["subject"] = r.get("subject") or notes.get(cid, {}).get("subject") or records.get(cid, {}).get("subject")
 
         if not results:
             text = "No images found in the catalog."
@@ -127,7 +128,12 @@ def register_catalog_tools(server: FastMCP):
             for r in results:
                 desc = (r.get("description") or "").replace("\n", " ")[:140]
                 dims = r.get("dimensions") or ""
-                extra = [r.get("created_at"), r.get("source_tool"), ", ".join(r["tags"])]
+                extra = [
+                    r.get("created_at"),
+                    r.get("source_tool"),
+                    f"subject: {r['subject']}" if r.get("subject") else None,
+                    ", ".join(r["tags"]),
+                ]
                 detail = " • ".join(str(x) for x in extra if x)
                 lines.append(
                     f"- catalog_id: {r.get('id')} • {r.get('filename')} • {dims}"
@@ -194,6 +200,12 @@ def register_catalog_tools(server: FastMCP):
             strip_catalog_prefix(catalog_id), added, subject
         )
         return ToolResult(
-            content=[TextContent(type="text", text=f"Tagged {note['catalog_id']}: {note['tags']}")],
+            content=[
+                TextContent(
+                    type="text",
+                    text=f"Tagged {note['catalog_id']}: tags={note['tags']}, "
+                    f"subject={note['subject'] or '(none)'}",
+                )
+            ],
             structured_content=note,
         )

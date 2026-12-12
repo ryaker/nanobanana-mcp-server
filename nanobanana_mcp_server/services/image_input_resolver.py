@@ -122,9 +122,20 @@ def decode_base64_image(image_base64: str, default_mime: str = "image/png") -> t
 
 def fetch_image_url(url: str, timeout: float = 30.0) -> tuple[bytes, str]:
     """Fetch remote image bytes safely via httpx."""
-    _validate_public_url(url)
-    with httpx.Client(timeout=timeout, follow_redirects=True) as client:
-        resp = client.get(url)
+    with httpx.Client(timeout=timeout, follow_redirects=False) as client:
+        current = url
+        # Follow redirects by hand so that every hop passes the public-address check; a public
+        # URL must not be able to bounce the server onto localhost or the LAN.
+        for _ in range(5):
+            _validate_public_url(current)
+            resp = client.get(current)
+            location = resp.headers.get("location")
+            if resp.is_redirect and location:
+                current = str(httpx.URL(current).join(location))
+                continue
+            break
+        else:
+            raise ValidationError(f"Too many redirects fetching image URL: {url}")
         resp.raise_for_status()
         content = resp.content
 
